@@ -11,6 +11,7 @@ const SHOT_DIR = path.join(ROOT, "local_review", "screenshots");
 fs.mkdirSync(SHOT_DIR, { recursive: true });
 
 const matchJson = JSON.parse(fs.readFileSync(path.join(ROOT, "web/data/demo_match.json"), "utf8"));
+const metricsJson = JSON.parse(fs.readFileSync(path.join(ROOT, "metrics.json"), "utf8"));
 const timeline = buildMatchTimeline(matchJson);
 const firstKeyPre = timeline.keyMoments[0].preOverSnapshot;
 const expectedScore = `${firstKeyPre.scoreRuns}/${firstKeyPre.wicketsDown}`;
@@ -25,8 +26,8 @@ const VIEWPORTS = [
   { name: "1440x900", width: 1440, height: 900, isMobile: false, hasTouch: false },
 ];
 
-async function checkLayoutMetrics(page, { checkStickyOverlap = false } = {}) {
-  return page.evaluate(({ checkStickyOverlap }) => {
+async function checkLayoutMetrics(page, activeScreenSelector = null) {
+  return page.evaluate(({ activeScreenSelector }) => {
     const doc = document.documentElement;
     const scrollWidth = doc.scrollWidth;
     const clientWidth = doc.clientWidth;
@@ -41,7 +42,6 @@ async function checkLayoutMetrics(page, { checkStickyOverlap = false } = {}) {
       if (rect.width === 0 && rect.height === 0) continue;
       const style = window.getComputedStyle(node);
       if (style.display === "none" || style.visibility === "hidden") continue;
-      // Checkbox inside label.toggle-chip inherits 44px tap target from its label
       if (node.tagName === "INPUT" && node.closest("label.toggle-chip")) {
         const lblRect = node.closest("label.toggle-chip").getBoundingClientRect();
         if (lblRect.height < 44 || lblRect.width < 44) {
@@ -60,18 +60,24 @@ async function checkLayoutMetrics(page, { checkStickyOverlap = false } = {}) {
     }
 
     let lastAboveBar = null;
-    if (checkStickyOverlap) {
-      const bar = document.querySelector(".sticky-bar");
-      const how = document.querySelector("#howPanel");
-      if (bar && how) {
+    if (activeScreenSelector) {
+      const screen = document.querySelector(activeScreenSelector);
+      const bar = screen?.querySelector(".sticky-bar");
+      if (screen && bar) {
         window.scrollTo(0, document.body.scrollHeight);
         const barRect = bar.getBoundingClientRect();
-        const howRect = how.getBoundingClientRect();
-        lastAboveBar = {
-          howBottom: Math.round(howRect.bottom),
-          barTop: Math.round(barRect.top),
-          fitsAboveBar: howRect.bottom <= barRect.top + 1,
-        };
+        const children = Array.from(screen.children).filter(
+          (c) => !c.classList.contains("sticky-bar") && !c.classList.contains("hidden")
+        );
+        const lastContent = children[children.length - 1];
+        if (lastContent) {
+          const lastRect = lastContent.getBoundingClientRect();
+          lastAboveBar = {
+            lastBottom: Math.round(lastRect.bottom),
+            barTop: Math.round(barRect.top),
+            fitsAboveBar: lastRect.bottom <= barRect.top + 1,
+          };
+        }
         window.scrollTo(0, 0);
       }
     }
@@ -84,7 +90,7 @@ async function checkLayoutMetrics(page, { checkStickyOverlap = false } = {}) {
       smallTargets,
       lastAboveBar,
     };
-  }, { checkStickyOverlap });
+  }, { activeScreenSelector });
 }
 
 async function run() {
@@ -100,99 +106,196 @@ async function run() {
       });
       const page = await context.newPage();
 
-      // 1. Landing screen
+      // 1. Landing ("/")
       await page.goto(BASE_URL + "/", { waitUntil: "networkidle" });
       await page.waitForSelector("#landingScreen:not(.hidden)");
+      const landingOnly = await page.evaluate(() => ({
+        landingVisible: !document.getElementById("landingScreen").classList.contains("hidden"),
+        demoHidden: document.getElementById("demoScreen").classList.contains("hidden"),
+        howHidden: document.getElementById("howScreen").classList.contains("hidden"),
+      }));
+      assert.deepEqual(landingOnly, { landingVisible: true, demoHidden: true, howHidden: true });
+
       const landingCheck = await checkLayoutMetrics(page);
-      assert.equal(landingCheck.noOverflow, true, `${vp.name} landing horizontal overflow: ${landingCheck.scrollWidth} > ${landingCheck.clientWidth}`);
-      assert.deepEqual(landingCheck.smallTargets, [], `${vp.name} landing small tap targets: ${JSON.stringify(landingCheck.smallTargets)}`);
+      assert.equal(landingCheck.noOverflow, true, `${vp.name} landing horizontal overflow`);
+      assert.deepEqual(landingCheck.smallTargets, [], `${vp.name} landing small targets`);
+      await page.screenshot({ path: path.join(SHOT_DIR, `landing_${vp.name}.png`) });
 
-      const landingShot = path.join(SHOT_DIR, `landing_${vp.name}.png`);
-      await page.screenshot({ path: landingShot });
+      // 2. Landing "How it works" opens #how -> then "Try the demo" opens #demo
+      await page.click("#landingHowBtn");
+      await page.waitForSelector("#howScreen:not(.hidden)");
+      assert.equal(await page.evaluate(() => window.location.hash), "#how");
+      await page.click("#howTryDemoBtn");
+      await page.waitForSelector("#demoScreen:not(.hidden)");
+      assert.equal(await page.evaluate(() => window.location.hash), "#demo");
 
-      // 2. Click "Try the demo" -> opens #demo on Decision 1, moves focus to #appHeading
+      // Go back to "/" and test "Try the demo"
+      await page.goto(BASE_URL + "/", { waitUntil: "networkidle" });
       await page.click("#tryDemoBtn");
-      await page.waitForSelector("#appScreen:not(.hidden)");
-      await page.waitForFunction(() => document.getElementById("decisionHeadline")?.textContent?.includes("Start of over 5"));
-      await page.waitForTimeout(260);
+      await page.waitForSelector("#demoScreen:not(.hidden)");
+      await page.waitForFunction(() =>
+        document.getElementById("decisionHeadline")?.textContent?.includes("Start of over 5")
+      );
+      await page.waitForTimeout(220);
 
-      const activeId = await page.evaluate(() => document.activeElement?.id);
-      assert.equal(activeId, "appHeading", `${vp.name} focus did not move to appHeading`);
+      // Verify only #demoScreen is shown (neither #landingScreen nor #howScreen) and no visible focus ring on programmatic focus
+      const demoScreenCheck = await page.evaluate(() => {
+        const active = document.activeElement;
+        const focusOutline = active ? window.getComputedStyle(active).outlineStyle : "";
+        return {
+          landingHidden: document.getElementById("landingScreen").classList.contains("hidden"),
+          demoVisible: !document.getElementById("demoScreen").classList.contains("hidden"),
+          howHidden: document.getElementById("howScreen").classList.contains("hidden"),
+          activeId: active?.id,
+          focusOutline,
+          frameWidth: Math.round(document.getElementById("mainFrame").getBoundingClientRect().width),
+        };
+      });
+      assert.equal(demoScreenCheck.landingHidden, true);
+      assert.equal(demoScreenCheck.demoVisible, true);
+      assert.equal(demoScreenCheck.howHidden, true);
+      assert.equal(demoScreenCheck.activeId, "appHeading");
+      assert.equal(demoScreenCheck.focusOutline, "none");
+      assert.ok(demoScreenCheck.frameWidth <= 422, `${vp.name} frame wider than 420px: ${demoScreenCheck.frameWidth}`);
 
       const stripAndCard = await page.evaluate(() => ({
         score: document.getElementById("scoreDisplay")?.textContent,
         overs: document.getElementById("oversDisplay")?.textContent,
-        cardSource: document.getElementById("sourceBadge")?.textContent?.replace(/^Source:\s*/, ""),
-        panelSource: document.querySelector(".how-explain-source")?.textContent,
       }));
       assert.equal(stripAndCard.score, expectedScore);
       assert.equal(stripAndCard.overs, expectedOvers);
-      assert.equal(stripAndCard.panelSource, stripAndCard.cardSource);
 
-      // On 390x844 verify key first-screen items sit above the sticky bar
       if (vp.name === "390x844") {
         const foldCheck = await page.evaluate(() => {
-          const barTop = document.querySelector(".sticky-bar").getBoundingClientRect().top;
-          const ids = ["scoreDisplay", "decisionHeadline", "explanationText", "topReasonLabel"];
-          return ids.map((id) => {
+          const barTop = document.querySelector("#demoScreen .sticky-bar").getBoundingClientRect().top;
+          return ["scoreDisplay", "decisionHeadline", "explanationText", "topReasonLabel"].map((id) => {
             const r = document.getElementById(id).getBoundingClientRect();
-            return { id, top: Math.round(r.top), bottom: Math.round(r.bottom), barTop: Math.round(barTop), visibleAboveBar: r.bottom <= barTop };
+            return { id, bottom: Math.round(r.bottom), barTop: Math.round(barTop), ok: r.bottom <= barTop };
           });
         });
         for (const item of foldCheck) {
-          assert.equal(item.visibleAboveBar, true, `390x844 item ${item.id} below sticky bar: ${JSON.stringify(item)}`);
+          assert.equal(item.ok, true, `390x844 item ${item.id} below sticky bar: ${JSON.stringify(item)}`);
         }
       }
 
-      const appCheck = await checkLayoutMetrics(page, { checkStickyOverlap: vp.isMobile });
-      assert.equal(appCheck.noOverflow, true, `${vp.name} app horizontal overflow: ${appCheck.scrollWidth} > ${appCheck.clientWidth}`);
-      assert.deepEqual(appCheck.smallTargets, [], `${vp.name} app small tap targets: ${JSON.stringify(appCheck.smallTargets)}`);
-      if (vp.isMobile) {
-        assert.equal(appCheck.lastAboveBar?.fitsAboveBar, true, `${vp.name} last element obscured by sticky bar: ${JSON.stringify(appCheck.lastAboveBar)}`);
-      }
-
-      const decisionShot = path.join(SHOT_DIR, `decision_${vp.name}.png`);
-      await page.screenshot({ path: decisionShot });
+      const demoCheck = await checkLayoutMetrics(page, "#demoScreen");
+      assert.equal(demoCheck.noOverflow, true, `${vp.name} #demo horizontal overflow`);
+      assert.deepEqual(demoCheck.smallTargets, [], `${vp.name} #demo small targets`);
+      assert.equal(demoCheck.lastAboveBar?.fitsAboveBar, true, `${vp.name} #demo obscured by sticky bar`);
+      await page.screenshot({ path: path.join(SHOT_DIR, `decision_${vp.name}.png`) });
 
       // 3. Settings sheet
       await page.click("#settingsBtn");
       await page.waitForSelector("#settingsSheet:not(.hidden)");
       const settingsCheck = await checkLayoutMetrics(page);
       assert.equal(settingsCheck.noOverflow, true, `${vp.name} settings overflow`);
-      assert.deepEqual(settingsCheck.smallTargets, [], `${vp.name} settings small targets: ${JSON.stringify(settingsCheck.smallTargets)}`);
-      const settingsShot = path.join(SHOT_DIR, `settings_${vp.name}.png`);
-      await page.screenshot({ path: settingsShot });
+      assert.deepEqual(settingsCheck.smallTargets, [], `${vp.name} settings small targets`);
+      await page.screenshot({ path: path.join(SHOT_DIR, `settings_${vp.name}.png`) });
       await page.click("#closeSheetBtn");
 
-      // 4. How-it-works panel
-      if (vp.isMobile) {
-        await page.click("#howPanel summary");
-        await page.locator("#howPanel").scrollIntoViewIfNeeded();
-      } else {
-        await page.locator("#desktopHowDock").scrollIntoViewIfNeeded();
-      }
-      const howShot = path.join(SHOT_DIR, `how_it_works_${vp.name}.png`);
-      await page.screenshot({ path: howShot });
+      // 4. Header info button opens #how -> verify same frame & header classes + ablation values + state preservation
+      await page.click("#nextDecisionBtn");
+      await page.waitForFunction(() =>
+        document.getElementById("decisionCounterBadge")?.textContent?.includes("Decision 2 of")
+      );
+      await page.click("#settingsBtn");
+      await page.click("#langHiBtn");
+      await page.click(".level-btn[data-level='nerd']");
+      await page.click("#closeSheetBtn");
 
-      // 5. Back button returns to landing, and direct /#demo opens app immediately
+      const preHowState = await page.evaluate(() => ({
+        headline: document.getElementById("decisionHeadline")?.textContent,
+        source: document.getElementById("sourceBadge")?.textContent?.replace(/^Source:\s*/, ""),
+      }));
+
+      await page.click("#infoBtn");
+      await page.waitForSelector("#howScreen:not(.hidden)");
+      await page.waitForTimeout(220);
+
+      const howScreenCheck = await page.evaluate(() => {
+        const active = document.activeElement;
+        const how = document.getElementById("howScreen");
+        const demo = document.getElementById("demoScreen");
+        return {
+          hash: window.location.hash,
+          landingHidden: document.getElementById("landingScreen").classList.contains("hidden"),
+          demoHidden: demo.classList.contains("hidden"),
+          howVisible: !how.classList.contains("hidden"),
+          sameFrameParent: how.parentElement === demo.parentElement && how.parentElement.classList.contains("phone-frame"),
+          hasSameHeaderClass: Boolean(how.querySelector(":scope > header.slim-header")) && Boolean(demo.querySelector(":scope > header.slim-header")),
+          panelSource: how.querySelector(".how-explain-source")?.textContent,
+          activeId: active?.id,
+          focusOutline: active ? window.getComputedStyle(active).outlineStyle : "",
+          ablationRows: Array.from(how.querySelectorAll(".ablation-mini")).map((node) => ({
+            id: node.getAttribute("data-ablation-id"),
+            text: node.textContent,
+          })),
+        };
+      });
+
+      assert.equal(howScreenCheck.hash, "#how");
+      assert.equal(howScreenCheck.landingHidden, true);
+      assert.equal(howScreenCheck.demoHidden, true);
+      assert.equal(howScreenCheck.howVisible, true);
+      assert.equal(howScreenCheck.sameFrameParent, true);
+      assert.equal(howScreenCheck.hasSameHeaderClass, true);
+      assert.equal(howScreenCheck.panelSource, preHowState.source);
+      assert.equal(howScreenCheck.activeId, "howHeading");
+      assert.equal(howScreenCheck.focusOutline, "none");
+
+      // Confirm ablation values match metrics.json exactly
+      assert.equal(howScreenCheck.ablationRows.length, metricsJson.modelB.ablation.length);
+      for (const expectedRow of metricsJson.modelB.ablation) {
+        const rendered = howScreenCheck.ablationRows.find((r) => r.id === expectedRow.id);
+        assert.ok(rendered, `Missing ablation row ${expectedRow.id}`);
+        assert.ok(rendered.text.includes(expectedRow.testLogLoss.toFixed(5)), `Missing LL in ${expectedRow.id}`);
+      }
+
+      const howCheck = await checkLayoutMetrics(page, "#howScreen");
+      assert.equal(howCheck.noOverflow, true, `${vp.name} #how horizontal overflow`);
+      assert.deepEqual(howCheck.smallTargets, [], `${vp.name} #how small targets`);
+      assert.equal(howCheck.lastAboveBar?.fitsAboveBar, true, `${vp.name} #how obscured by sticky bar`);
+      await page.screenshot({ path: path.join(SHOT_DIR, `how_it_works_${vp.name}.png`) });
+
+      // 5. Back arrow returns to #demo with Decision 2, Hinglish, Nerd preserved, and browser forward/back work
+      await page.click("#howBackBtn");
+      await page.waitForSelector("#demoScreen:not(.hidden)");
+      const postBackState = await page.evaluate(() => ({
+        hash: window.location.hash,
+        headline: document.getElementById("decisionHeadline")?.textContent,
+        langHiActive: document.getElementById("langHiBtn").classList.contains("active"),
+        nerdActive: document.querySelector(".level-btn[data-level='nerd']").classList.contains("active"),
+      }));
+      assert.equal(postBackState.hash, "#demo");
+      assert.equal(postBackState.headline, preHowState.headline);
+      assert.equal(postBackState.langHiActive, true);
+      assert.equal(postBackState.nerdActive, true);
+
+      await page.goForward();
+      await page.waitForSelector("#howScreen:not(.hidden)");
       await page.goBack();
-      await page.waitForSelector("#landingScreen:not(.hidden)");
+      await page.waitForSelector("#demoScreen:not(.hidden)");
+
+      // Direct links to /#demo and /#how
+      await page.goto(BASE_URL + "/#how", { waitUntil: "networkidle" });
+      await page.waitForSelector("#howScreen:not(.hidden)");
       await page.goto(BASE_URL + "/#demo", { waitUntil: "networkidle" });
-      await page.waitForSelector("#appScreen:not(.hidden)");
+      await page.waitForSelector("#demoScreen:not(.hidden)");
 
       results.push({
         viewport: vp.name,
         landingOverflow: !landingCheck.noOverflow,
-        landingScrollHeight: landingCheck.scrollHeight,
-        appOverflow: !appCheck.noOverflow,
-        smallTargetsCount: appCheck.smallTargets.length + landingCheck.smallTargets.length,
-        lastAboveBar: appCheck.lastAboveBar,
+        demoOverflow: !demoCheck.noOverflow,
+        howOverflow: !howCheck.noOverflow,
+        smallTargets: landingCheck.smallTargets.length + demoCheck.smallTargets.length + howCheck.smallTargets.length,
+        demoAboveBar: demoCheck.lastAboveBar?.fitsAboveBar,
+        howAboveBar: howCheck.lastAboveBar?.fitsAboveBar,
       });
 
       await context.close();
     }
 
-    console.log("PLAYWRIGHT VERIFICATION PASSED:");
+    console.log("PLAYWRIGHT 3-SCREEN VERIFICATION PASSED:");
     console.table(results);
   } finally {
     await browser.close();

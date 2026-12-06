@@ -32,10 +32,11 @@ const fallback = JSON.parse(fs.readFileSync(path.join(ROOT, "web/data/fallback_w
 const pregenerated = JSON.parse(fs.readFileSync(path.join(ROOT, "web/data/pregenerated.json"), "utf8"));
 const timeline = buildMatchTimeline(match);
 
-test("landing route is default and #demo opens the working app directly", () => {
+test("landing route is default, #demo opens demo screen, and #how opens how screen", () => {
   assert.equal(resolveRouteFromHash(""), "landing");
   assert.equal(resolveRouteFromHash("#"), "landing");
-  assert.equal(resolveRouteFromHash("#demo"), "app");
+  assert.equal(resolveRouteFromHash("#demo"), "demo");
+  assert.equal(resolveRouteFromHash("#how"), "how");
   // Simulating browser back button from #demo to "" returns to landing
   assert.equal(resolveRouteFromHash(""), "landing");
 });
@@ -99,6 +100,10 @@ test("Next decision in Key moments jumps only between genuine mid-innings bowlin
     seenOvers.push(timeline.ballSnapshots[idx].over);
   }
   assert.equal(seenOvers.length, timeline.keyMoments.length);
+  assert.deepEqual(
+    seenOvers,
+    timeline.keyMoments.map((d) => d.over)
+  );
   assert.ok(seenOvers.every((ov) => ov >= 3));
 });
 
