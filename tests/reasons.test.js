@@ -9,6 +9,7 @@ import { isValidWeights, scoreReasons } from "../web/engine/reasons.js";
 import { buildFacts } from "../web/engine/facts.js";
 import { renderTemplate } from "../web/engine/templates.js";
 import { validateExplanation } from "../web/engine/validator.js";
+import { getReasonLabel } from "../web/engine/config.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, "..");
@@ -181,21 +182,40 @@ test("reason shares show at most 1 alternative above threshold and hide tiny rea
   }
 });
 
-test("dew and wind domain rules are labelled assumption, not fitted and excluded from fitted shares", () => {
+test("dew, wind, and pitch domain rules are labelled assumption, not fitted and excluded from fitted shares", () => {
   const d16 = timeline.decisions.find((d) => d.id === "bowl-over-16");
   const res = scoreReasons(d16, fallbackWeights);
   assert.ok(res.domainRules.some((r) => r.id === "dew" && r.sourceTag === "assumption, not fitted"));
-  assert.equal(res.allReasons.some((r) => r.id === "dew" || r.id === "wind"), false);
+  assert.ok(res.domainRules.some((r) => r.id === "pitch" && r.sourceTag === "assumption, not fitted"));
+  assert.equal(res.allReasons.some((r) => r.id === "dew" || r.id === "wind" || r.id === "pitch"), false);
   const facts = buildFacts(d16, res, timeline.matchMeta);
   assert.ok(facts.allowedReasonIds.includes("dew"));
+  assert.ok(facts.allowedReasonIds.includes("pitch"));
+
+  // Fresh pitch rule + no pitch condition check
+  const freshState = { ...d16, conditions: { dew: "none", wind: "calm", pitch: "fresh" } };
+  const freshRes = scoreReasons(freshState, fallbackWeights);
+  const freshPitchRule = freshRes.domainRules.find((r) => r.id === "pitch");
+  assert.ok(freshPitchRule);
+  assert.match(freshPitchRule.text, /favour pace/i);
+
+  const noPitchState = { ...d16, conditions: { dew: "none", wind: "calm" } };
+  const noPitchFacts = buildFacts(noPitchState, scoreReasons(noPitchState, fallbackWeights), timeline.matchMeta);
+  assert.equal(noPitchFacts.allowedReasonIds.includes("pitch"), false);
 });
 
-test("ALL 7 reasons + typicalChoiceOnly across ALL 3 levels x 2 languages pass validator", () => {
+test("venue plain labels follow level-specific honest phrasing", () => {
+  assert.equal(getReasonLabel("venue", "newbie", "en"), "how this ground has played for spin");
+  assert.equal(getReasonLabel("venue", "regular", "en"), "how this ground has played for spin");
+  assert.equal(getReasonLabel("venue", "nerd", "en"), "venue spin tendency");
+});
+
+test("ALL 8 reasons (incl. pitch) + typicalChoiceOnly across ALL 3 levels x 2 languages pass validator", () => {
   const d11 = timeline.decisions.find((d) => d.id === "bowl-over-11");
   const baseRes = scoreReasons(d11, fittedWeights, fallbackWeights);
   const baseFacts = buildFacts(d11, baseRes, timeline.matchMeta);
 
-  const reasonIds = ["phase", "matchup", "quota", "recent_boundaries", "set_batter", "venue", "form"];
+  const reasonIds = ["phase", "matchup", "quota", "recent_boundaries", "set_batter", "venue", "form", "pitch"];
   for (const rid of reasonIds) {
     const f = {
       ...baseFacts,
@@ -203,7 +223,7 @@ test("ALL 7 reasons + typicalChoiceOnly across ALL 3 levels x 2 languages pass v
       topReasonId: rid,
       topReasonPct: 55,
       alternatives: rid === "phase" ? [] : [{ id: "phase", label: "stage", pct: 25 }],
-      allowedReasonIds: Array.from(new Set([rid, "phase", "dew"])),
+      allowedReasonIds: Array.from(new Set([rid, "phase", "dew", "pitch"])),
       allowedNumbers: Array.from(new Set([...baseFacts.allowedNumbers, 55, 25, 5, 7.1, 139.2])),
     };
     for (const level of ["newbie", "regular", "nerd"]) {
@@ -227,5 +247,25 @@ test("ALL 7 reasons + typicalChoiceOnly across ALL 3 levels x 2 languages pass v
       const verdict = validateExplanation(text, typFacts, { level });
       assert.equal(verdict.ok, true, `typicalChoiceOnly failed ${level}/${lang}: ${verdict.reason}`);
     }
+  }
+});
+
+test("all entries in web/data/pregenerated.json pass strict validation", () => {
+  const pregenPath = path.join(ROOT, "web/data/pregenerated.json");
+  const pregen = JSON.parse(fs.readFileSync(pregenPath, "utf8"));
+  const entries = pregen.entries || {};
+  assert.ok(Object.keys(entries).length > 0);
+  for (const [key, entry] of Object.entries(entries)) {
+    const [decisionId, level, language] = key.split("::");
+    const d = timeline.keyMoments.find((x) => x.id === decisionId);
+    assert.ok(d, `Unknown decisionId in pregenerated.json: ${decisionId}`);
+    const res = scoreReasons(d, fittedWeights, fallbackWeights, { level, language });
+    const facts = buildFacts(d, res, timeline.matchMeta);
+    const v = validateExplanation(
+      { text: entry.text, reasons_used: entry.reasonsUsed },
+      facts,
+      { level, requireReasonsUsed: true }
+    );
+    assert.equal(v.ok, true, `Pregenerated entry ${key} failed validator: ${v.reason}`);
   }
 });

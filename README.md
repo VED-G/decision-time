@@ -2,7 +2,7 @@
 
 A mobile-first T20 live-match explainer for casual cricket fans. During a simulated T20 chase, the app explains why the fielding captain likely chose **pace vs. spin** for each mid-innings bowling change at the fan's chosen depth (**Newbie** / **Regular** / **Nerd**) and language (**English** / **Hinglish**), and evaluates each completed over against a seeded Monte Carlo counterfactual with honest uncertainty.
 
-**Core principle:** *Code decides, the LLM only phrases.* Every probability, factor share, number, player name, and outcome range is computed deterministically in JavaScript. In the default **paraphrase mode**, the LLM gently rewrites an already-validated template without adding new causes, numbers, or names.
+**Core principle:** *Code decides, the LLM only phrases.* Every probability, factor share, number, player name, and outcome range is computed deterministically in JavaScript. Pre-generated validated explanations ([`web/data/pregenerated.json`](web/data/pregenerated.json)) are served first (`pre-generated (Groq)`), live `/api/explain` paraphrase calls (`live (Groq)` / `live (Gemini)`) run only for missing entries, and deterministic templates (`template`) act as the final fallback.
 
 ---
 
@@ -10,12 +10,12 @@ A mobile-first T20 live-match explainer for casual cricket fans. During a simula
 
 1. **Data & Training Pipeline (`/pipeline`)** — Python (`check_data.py`, `train.py`) fits **Model A** (8-outcome ball distribution smoothed toward phase baseline) and **Model B** (logistic regression predicting `P(spin)` vs `P(pace)` at over start, including leakage-free expanding venue tendency and rolling 5-match recent form) on `2024-03-01`–`2025-12-31`, evaluates chronologically on `2026+` with match-cluster bootstrap 95% confidence intervals, and exports compact JSON (`web/data/coefficients.json`, `metrics.json`).
 2. **Pure JS Engine (`/web/engine`)** — Framework-free ES modules share configuration (`config.js`), parse standard ball-by-ball events (`match_state.js`), support **Key moments** (default) and **Full match** viewing modes (`ui_controller.js`), compute faithful centered linear contributions `dir * weight * (value - training_mean)` (`reasons.js`), enforce strict allow-lists (`facts.js`), validate causal hooks / banned phrases / jargon / caps (`validator.js`), render per-level plain-label templates (`templates.js`), and run 2,000-trial seeded counterfactual simulations (`sim.js`).
-3. **Serverless Phrasing API (`/api/explain.js`)** — Provider-agnostic endpoint (`Groq` primary -> `Gemini` fallback -> deterministic `template`) defaulting to **paraphrase mode** (`freeform` behind `llmMode: "freeform"` / `LLM_MODE=freeform`), returning `{"text": "...", "reasons_used": [...]}` with short timeouts, caching, per-IP rate limiting, input size cap, and server-side validation.
-4. **Mobile-First UI (`/web`)** — Designed for `360–430px` phones (and centered `420px` frame + docked `How it works` panel at `>= 1024px`) with light/dark theme, sticky `48px` bottom action bar, gear-opened Settings bottom sheet (mode, Newbie/Regular/Nerd segmented control, English/Hinglish, Templates only, Reset), `"Try to break it"` adversarial validator demo, and Tier 3 `"Did it work?"` range card.
+3. **Serverless Phrasing API (`/api/explain.js`)** — Provider-agnostic Vercel serverless endpoint (`Groq` primary -> `Gemini` fallback -> deterministic `template`) defaulting to **paraphrase mode** (`freeform` behind `llmMode: "freeform"` / `LLM_MODE=freeform`), returning `{"text": "...", "reasons_used": [...]}` with abuse protection and server-side validation.
+4. **Mobile-First UI (`/web`)** — Single-screen layout with light/dark theme, sticky `48px` bottom action bar, gear-opened Settings bottom sheet (mode, Newbie/Regular/Nerd segmented control, English/Hinglish, Templates only, Reset), `"Try to break it"` adversarial validator demo, and Tier 3 `"Did it work?"` range card.
 
 ---
 
-## Configuration & Thresholds (`web/engine/config.js`)
+## Configuration & Abuse Limits (`web/engine/config.js`)
 
 - **Cricket constants allow-list:** `[4, 5, 6, 10, 20]` (4-over limit, last 5 overs, first 6 overs, 10 wickets, 20 overs). All other allowed numbers come strictly from the decision's computed facts.
 - **Reason display thresholds:**
@@ -23,10 +23,16 @@ A mobile-first T20 live-match explainer for casual cricket fans. During a simula
   - `minTotalPositiveContribution: 0.05` — below this total positive push, the UI shows *"A typical choice here"* with no ranking bar.
   - `alternativeMinShare: 0.20` — minimum share (`20%`) for a secondary factor to be shown.
   - `dominantShareThreshold: 0.60` — when the top factor reaches `60%+`, the UI shows *"Mostly this one factor"*.
+- **API abuse protection (`API_LIMITS`):**
+  - `rateLimitMaxPerIp: 30` requests per `60,000 ms` (1 minute) per IP
+  - `dailyRequestCap: 500` provider calls per UTC day (falls back cleanly to `"template"` once reached)
+  - `maxOutputTokens: 200` tokens per LLM response
+  - `maxInputBytes: 16,384` bytes (`16 KB`) max request payload
+  - `timeoutMs: 4,500` ms per provider request
 
 ---
 
-## Running Locally
+## Running Locally & Deploying (Vercel)
 
 ### Prerequisites
 - Node.js `>= 20`
@@ -35,7 +41,7 @@ A mobile-first T20 live-match explainer for casual cricket fans. During a simula
 ### Start the App
 ```bash
 # Optional: copy .env.example to .env and add GROQ_API_KEY / GEMINI_API_KEY
-# Without keys, the app runs 100% on deterministic templates.
+# Without keys, pre-generated explanations (49 entries) and templates work offline.
 npm test
 npm run dev
 ```
@@ -50,7 +56,7 @@ python -m pytest pipeline/tests -v
 ```
 
 ### Deploy (Vercel)
-`vercel.json` serves `/web` statically and routes `/api/explain` to `api/explain.js`. Set `GROQ_API_KEY`, `GEMINI_API_KEY`, `GROQ_MODEL`, and `GEMINI_MODEL` in Vercel project environment variables (never commit `.env`).
+[`vercel.json`](vercel.json) sets `"outputDirectory": "web"` (serving `/web` statically) and Vercel automatically mounts `api/explain.js` at `/api/explain`. Configure environment variables in Vercel Project Settings: `GROQ_API_KEY`, `GEMINI_API_KEY`, `GROQ_MODEL`, `GEMINI_MODEL`, and `LLM_MODE` (never commit `.env`).
 
 ---
 
@@ -58,7 +64,7 @@ python -m pytest pipeline/tests -v
 
 Model B is **fitted on 4,420 overs (27,481 balls)** from `2024-03-01` to `2025-12-31` and evaluated chronologically on `2026-01-01+` matches (`1,439` overs across `74` matches, `8,970` balls with known batter hand + pace/spin bowler):
 
-- **Honest summary:** *Phase explains almost all of this choice. Other factors added little on held-out data.* (`+0.510%` relative log-loss improvement over phase-only).
+- **Honest summary:** *Phase explains almost all of this choice. Other factors added little on held-out data.* (`+0.510%` relative log-loss improvement over phase-only). Only factors whose 95% CI excludes zero (`Phase + venue tendency`) have measurable evidence; the others are shown because the fitted model weights them, not because held-out data proves they help.
 - **Accuracy baselines:** Always-pace majority baseline `66.02%`; Phase-only `69.56%`; Full model `71.65%` (Brier `0.18692`).
 - **Hold-out ablation (`2026` test set, 1,000 match-cluster bootstrap resamples for 95% CI vs. `phase_only`):**
   - `Phase only`: log-loss `0.55895`, acc `69.56%` (baseline)
@@ -67,7 +73,7 @@ Model B is **fitted on 4,420 overs (27,481 balls)** from `2024-03-01` to `2025-1
   - `Phase + venue + form` (`plus_both`): log-loss `0.55549`, acc `71.65%`, 95% CI `[-0.00284, +0.01061]` (**CI excludes zero: false**)
   - `Phase + state + matchup`: log-loss `0.55802`, acc `70.05%`, 95% CI `[-0.00496, +0.00668]` (**CI excludes zero: false**)
   - `Full model (state + matchup + venue + form)`: log-loss `0.55610`, acc `71.65%`, 95% CI `[-0.00905, +0.01495]` (**CI excludes zero: false**)
-- **Active model choice (`full_model` vs. `plus_both`):** `plus_both` had slightly lower point-estimate log-loss (`0.55549` vs `0.55610`), but the match-cluster bootstrap 95% CI for their difference is `[-0.00680, +0.00858]` (statistically indistinguishable). `full_model` remains active because it retains the state, matchup, and quota coefficients needed for per-factor attribution.
+- **Active model choice:** The full model is active because it carries the per-factor attribution coefficients (`plus_both` vs `full_model` difference 95% CI is `[-0.00680, +0.00858]`, statistically indistinguishable).
 - **Calibration:** Bins with fewer than `30` samples (`1` bin: `80–100%`, `n=1`) are hidden; bins where `|pred - actual| > 5pp` are flagged in [`metrics.json`](metrics.json) and the panel (`60–80%` bin: `+7.04pp`).
 - **Model A (8-class ball outcomes, Dirichlet-smoothed `alpha = 50`):** test log-loss `1.63208` vs. `1.63645` (phase baseline).
 
@@ -77,8 +83,9 @@ Model B is **fitted on 4,420 overs (27,481 balls)** from `2024-03-01` to `2025-1
 
 - **Pace vs. spin type only:** The model explains **pace vs. spin type, not the specific bowler** chosen by the captain.
 - **Inferences, not intentions:** Factor shares measure centered linear contributions `weight * (value - training_mean)` inside the model, not what the captain was thinking.
-- **Simulated match & input provenance tags:** The demo innings (`web/data/demo_match.json`) uses fictional teams (*Coastal Strikers* vs *Deccan Hawks*) and fictional players. Venue and form demo chips are tagged **`fitted weights, scripted inputs`**; match events and dew/wind conditions are **`scripted for the demo`**; field shuffles are **`demo-scripted`** (dataset has no fielder positions); dew and wind rules are **`assumption, not fitted`** and never mixed into fitted shares.
-- **Validator limits:** Default **paraphrase mode**, `reasons_used` allow-listing, causal-clause keyword hooks, English/Hinglish banned-cause phrases, word/sentence caps, and Newbie/Regular jargon bans reduce invented causes, **but cannot catch every subtle invented cause — which is why explanations are kept short.**
+- **Simulated match & scripted inputs:** The demo innings (`web/data/demo_match.json`) uses fictional teams (*Coastal Strikers* vs *Deccan Hawks*) and fictional players. **Dew, wind, pitch, and field shuffles (`demo-scripted`) are scripted for the demo** (the dataset has no fielder positions or weather/pitch logs). Venue (*how this ground has played for spin*) and form demo chips are tagged **`fitted weights, scripted inputs`**. Dew, wind, and pitch rules are **`assumption, not fitted`** and never mixed into fitted shares.
+- **CIs show limited measurable lift:** Match-cluster bootstrap 95% CIs show only venue tendency has measurable lift over phase alone on held-out data; state, matchup, quota, and form CIs cross zero.
+- **Validator limits:** Default **paraphrase mode**, `reasons_used` allow-listing, causal-clause keyword hooks, English/Hinglish banned-cause phrases, word/sentence caps, and Newbie/Regular jargon bans **reduce invented causes but cannot eliminate every subtle one — which is why explanations are kept short.**
 - **Tier 3 counterfactual uncertainty:** The `"Did it work?"` card runs `2,000` seeded overs of the alternative bowler type using Model A and reports outcome ranges (`p10–p90`, min/max) and percentiles with *"One over is a small sample"* — never a pass/fail verdict.
 - **Unconfirmed data origin:** Dataset metadata comes from [`ritesh-ojha/IPL-DATASET`](https://github.com/ritesh-ojha/IPL-DATASET) (**MIT License**, Copyright © 2022 Ritesh Ojha). Its README does not state the upstream origin of the match data, so provenance remains **unconfirmed**.
 

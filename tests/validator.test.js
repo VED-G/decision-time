@@ -131,3 +131,17 @@ test("adversarial invented-cause strings rejected across ALL levels (newbie, reg
     }
   }
 });
+
+test("pitch causal hook passes when pitch is allowed and rejects when pitch is absent", () => {
+  const pitchText = `${facts16.captain} likely brought ${facts16.bowler} because a dry, slowing pitch offers grip and turn.`;
+  const vOk = validateExplanation(pitchText, facts16, { level: "regular" });
+  assert.equal(vOk.ok, true, `Unexpected rejection: ${vOk.reason}`);
+
+  const factsNoPitch = {
+    ...facts16,
+    allowedReasonIds: ["phase"],
+  };
+  const vFail = validateExplanation(pitchText, factsNoPitch, { level: "regular" });
+  assert.equal(vFail.ok, false);
+  assert.equal(vFail.reason, "causal_clause_unhooked");
+});

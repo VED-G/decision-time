@@ -11,9 +11,13 @@ __pycache__/
 *.py[cod]
 .pytest_cache/
 
-# Raw downloaded dataset & local review artifacts (never commit)
+# Raw downloaded dataset & private/local review artifacts (never commit)
 pipeline/.raw_data/
 local_review/
+study-notes/
+screenshots/
+interview_prep.md
+*review*.md
 *.csv
 
 # Build & deploy outputs

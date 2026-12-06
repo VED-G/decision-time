@@ -273,3 +273,43 @@ test("opening_spell never triggers LLM and oversized payload returns 413", async
   await handler(makeReq({ facts: facts5, pad: "x".repeat(20 * 1024) }), resHuge);
   assert.equal(resHuge.out.statusCode, 413);
 });
+
+test("dailyRequestCap falls back to template once cap is reached", async () => {
+  let providerCalls = 0;
+  const handler = createExplainHandler({
+    dailyRequestCap: 2,
+    getEnv: () => ({ GROQ_API_KEY: "g-key", GROQ_MODEL: "g-model" }),
+    fetchImpl: async () => {
+      providerCalls += 1;
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          choices: [
+            {
+              message: {
+                content: JSON.stringify({
+                  text: `${facts5.captain} probably brought ${facts5.bowler} after ${facts5.prevOverRuns} runs in over ${facts5.prevOver}.`,
+                  reasons_used: [facts5.topReasonId],
+                }),
+              },
+            },
+          ],
+        }),
+      };
+    },
+  });
+
+  const r1 = mockRes();
+  await handler(makeReq({ facts: facts5, level: "newbie", language: "en" }), r1);
+  const r2 = mockRes();
+  await handler(makeReq({ facts: facts5, level: "regular", language: "en" }), r2);
+  const r3 = mockRes();
+  await handler(makeReq({ facts: facts5, level: "nerd", language: "en" }), r3);
+
+  assert.equal(providerCalls, 2);
+  assert.equal(r1.out.body.source, "groq");
+  assert.equal(r2.out.body.source, "groq");
+  assert.equal(r3.out.body.source, "template");
+  assert.equal(r3.out.body.dailyCapReached, true);
+});
