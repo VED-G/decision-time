@@ -1,8 +1,22 @@
 /**
- * Hand-written fallback templates per reason, fan level (newbie/regular/nerd),
- * and language (en/hinglish). Every template strictly uses only allow-listed facts
- * and includes hedging language for inferences.
+ * Short, plain, grounded hand-written templates per reason, fan level, and language.
+ * - Newbie: max 2 short sentences, <= 30 words, zero jargon ("first 6 overs", "left-hander").
+ * - Regular: <= 45 words, zero jargon.
+ * - Nerd: <= 70 words, analytical percentages & rates.
+ * - Hinglish: simple everyday Roman-script Hinglish.
  */
+
+function plainStageEn(phase) {
+  if (phase === "powerplay") return "the powerplay (first 6 overs)";
+  if (phase === "middle") return "the middle overs";
+  return "the death overs (last 5 overs)";
+}
+
+function plainStageHi(phase) {
+  if (phase === "powerplay") return "pehle 6 overs (powerplay)";
+  if (phase === "middle") return "beech ke overs";
+  return "aakhri 5 overs (death)";
+}
 
 function enTemplate(facts, level) {
   const {
@@ -17,8 +31,6 @@ function enTemplate(facts, level) {
     strikerHand,
     strikerRuns,
     strikerBalls,
-    scoreRuns,
-    wicketsDown,
     runsRequired,
     ballsRemaining,
     requiredRate,
@@ -32,43 +44,47 @@ function enTemplate(facts, level) {
   } = facts;
 
   const alt = facts.alternatives?.[0];
-  const altText = alt ? `${alt.label.toLowerCase()} (${alt.pct}%)` : "innings state";
   const rrrText = requiredRate.toFixed(1);
 
   if (level === "newbie") {
-    const reasonBit = {
-      matchup: `${striker} is a ${strikerHand} batter, so bringing on ${bowler}'s ${bowlerType} likely creates a tougher angle to score.`,
-      phase: `In the ${phase} overs, captains probably lean toward ${bowlerType} bowling like ${bowler} to control the tempo.`,
-      quota: `With bowlers capped at 4 overs each and ${bowler} having ${bowlerQuotaRemaining} left, ${captain} likely turned here to manage the quota.`,
-      recent_boundaries: `After ${prevOverRuns} runs came off over ${prevOver}, ${captain} probably made a change to ${bowler} to break the scoring rhythm.`,
-      set_batter: `${striker} is settled on ${strikerRuns} off ${strikerBalls} balls, so ${bowler} is likely coming on to try to force a mistake.`,
-    }[topReasonId] || `${captain} likely brought on ${bowler} (${bowlerType}) to match the ${phase} phase.`;
-
-    return `${captain} brings ${bowler} on for over ${over} with ${facts.battingTeam} at ${scoreRuns}/${wicketsDown}. ${reasonBit}`;
+    const lines = {
+      matchup: `Probably a ${bowlerType} change with ${bowler}. ${striker} is a ${strikerHand} batter, so this angle likely helps.`,
+      phase: `Likely a ${bowlerType} move for ${plainStageEn(phase)}. ${captain} brings on ${bowler} in over ${over}.`,
+      quota: `Probably about the 4-over bowler limit. ${bowler} still has ${bowlerQuotaRemaining} overs left.`,
+      recent_boundaries: `Probably a change after ${prevOverRuns} runs came off over ${prevOver}. ${captain} tries ${bowler} now.`,
+      set_batter: `${striker} is settled on ${strikerRuns} runs off ${strikerBalls} balls. ${bowler} likely comes on for a breakthrough.`,
+      venue: `This ground has favoured spin more than usual. ${captain} probably brings ${bowler} on for that reason.`,
+      form: `Recent form likely drives this change to ${bowler}. ${striker} is facing over ${over}.`,
+    };
+    return lines[topReasonId] || lines.phase;
   }
 
   if (level === "regular") {
-    const reasonBit = {
-      matchup: `The ${strikerHand} matchup against ${striker} likely favors ${bowler} (${bowlerStyleLabel}) here (${topReasonPct}% weight).`,
-      phase: `Entering over ${over} in the ${phase} phase, ${captain} probably wants ${bowler}'s ${bowlerStyleLabel} to set the pace (${topReasonPct}% weight).`,
-      quota: `Quota management is likely driving this move: ${bowler} still has ${bowlerQuotaRemaining} overs left out of 4 (${topReasonPct}% weight).`,
-      recent_boundaries: `Over ${prevOver} leaked ${prevOverRuns} runs (${prevOverBoundaries} boundaries), so ${captain} probably switched to ${bowler} to halt momentum (${topReasonPct}% weight).`,
-      set_batter: `With ${striker} set on ${strikerRuns} (${strikerBalls} balls) and ${runsRequired} needed from ${ballsRemaining} balls, ${bowler} is likely tasked with breaking the stand (${topReasonPct}% weight).`,
-    }[topReasonId];
-
-    return `${reasonBit} Another plausible factor is ${altText}.`;
+    const altNote = alt ? ` ${alt.label} also likely plays a part.` : "";
+    const lines = {
+      matchup: `${captain} probably turns to ${bowler} (${bowlerStyleLabel}) because ${striker} is a ${strikerHand} batter.${altNote}`,
+      phase: `In ${plainStageEn(phase)} at over ${over}, ${captain} likely favours ${bowlerType} with ${bowler} (${bowlerStyleLabel}).${altNote}`,
+      quota: `Each bowler gets at most 4 overs, and ${bowler} still has ${bowlerQuotaRemaining} left, which likely explains this switch.${altNote}`,
+      recent_boundaries: `After over ${prevOver} cost ${prevOverRuns} runs with ${prevOverBoundaries} boundaries, ${captain} probably switched to ${bowler}.${altNote}`,
+      set_batter: `${striker} has ${strikerRuns} off ${strikerBalls} balls with ${runsRequired} needed in ${ballsRemaining} balls, so ${bowler} likely comes on to challenge him.${altNote}`,
+      venue: `Spin numbers at this ground have been stronger than average, so ${captain} probably turns to ${bowler}.${altNote}`,
+      form: `Recent economy and strike-rate form likely point toward bringing on ${bowler} against ${striker} in over ${over}.${altNote}`,
+    };
+    return lines[topReasonId] || lines.phase;
   }
 
   // nerd
-  const reasonBit = {
-    matchup: `Model inference points to batter-hand matchup (${topReasonPct}%) with ${striker} (${strikerHand}) facing ${bowler} (${bowlerStyleLabel}), and ${altText} as secondary.`,
-    phase: `Innings phase (${phase}, over ${over}) is likely the primary driver (${topReasonPct}%) behind selecting ${bowlerType} (${choiceProbPct}% ${bowlerType} probability), with ${altText} next.`,
-    quota: `Bowler 4-over quota constraints likely dominate (${topReasonPct}%): ${bowler} enters at ${bowlerOversAlreadyBowled}/4 overs while chasing ${runsRequired} in ${ballsRemaining} balls (RRR ${rrrText}).`,
-    recent_boundaries: `Recent run bleed from over ${prevOver} (${prevOverRuns} runs, ${prevOverBoundaries} boundaries) likely triggers the switch to ${bowler} (${topReasonPct}%), ahead of ${altText}.`,
-    set_batter: `Set-batter pressure (${striker} on ${strikerRuns} off ${strikerBalls}, ${wicketsDown} down, RRR ${rrrText}) probably drives ${bowler}'s recall (${topReasonPct}%), alongside ${altText}.`,
-  }[topReasonId];
-
-  return `${reasonBit} (${facts.weightsSource}.)`;
+  const altBit = alt ? ` Secondary factor: ${alt.label.toLowerCase()} (${alt.pct}%).` : "";
+  const lines = {
+    matchup: `Model inference attributes ${topReasonPct}% of this ${bowlerType} call (${bowler}, ${bowlerStyleLabel}) to the ${strikerHand} matchup against ${striker} in over ${over}.${altBit}`,
+    phase: `Stage of the innings (${phase}, over ${over}) accounts for ${topReasonPct}% of the model score for ${bowlerType} (${choiceProbPct}% ${bowlerType} probability) with ${bowler}.${altBit}`,
+    quota: `Bowler 4-over quota availability (${topReasonPct}%) likely drives ${bowler}'s recall at ${bowlerOversAlreadyBowled}/4 overs, defending ${runsRequired} off ${ballsRemaining} balls (RRR ${rrrText}).${altBit}`,
+    recent_boundaries: `Over ${prevOver} leaked ${prevOverRuns} runs (${prevOverBoundaries} boundaries); recent boundaries carry ${topReasonPct}% weight in switching to ${bowler}.${altBit}`,
+    set_batter: `Settled batter state (${striker} ${strikerRuns} off ${strikerBalls}, RRR ${rrrText}) likely drives ${bowler}'s entry (${topReasonPct}% factor share).${altBit}`,
+    venue: `Ground spin tendency carries ${topReasonPct}% factor share behind ${bowler}'s selection in over ${over}.${altBit}`,
+    form: `Pre-match 5-match rolling form carries ${topReasonPct}% factor share for bringing ${bowler} on against ${striker}.${altBit}`,
+  };
+  return lines[topReasonId] || lines.phase;
 }
 
 function hinglishTemplate(facts, level) {
@@ -84,8 +100,6 @@ function hinglishTemplate(facts, level) {
     strikerHand,
     strikerRuns,
     strikerBalls,
-    scoreRuns,
-    wicketsDown,
     runsRequired,
     ballsRemaining,
     requiredRate,
@@ -99,60 +113,58 @@ function hinglishTemplate(facts, level) {
   } = facts;
 
   const alt = facts.alternatives?.[0];
-  const altText = alt ? `${alt.label.toLowerCase()} (${alt.pct}%)` : "match state";
   const rrrText = requiredRate.toFixed(1);
 
   if (level === "newbie") {
-    const reasonBit = {
-      matchup: `${striker} ${strikerHand} batter hain, isliye ${bowler} ki ${bowlerType} bowling shayad unhe rokne ke liye aayi hai.`,
-      phase: `${phase} overs mein captain ${captain} shayad ${bowlerType} bowler ${bowler} se control chahte hain.`,
-      quota: `Har bowler ko sirf 4 overs milte hain aur ${bowler} ke ${bowlerQuotaRemaining} baaki hain, isliye shayad yeh badlaav hua.`,
-      recent_boundaries: `Over ${prevOver} mein ${prevOverRuns} runs aaye the, toh ${captain} ko lagta hai ki ${bowler} se flow todna zaroori hai.`,
-      set_batter: `${striker} ${strikerRuns} runs par set ho chuke hain (${strikerBalls} balls), isliye ${bowler} shayad wicket nikaalne aaye hain.`,
-    }[topReasonId];
-
-    return `Over ${over} mein ${scoreRuns}/${wicketsDown} par ${captain} ne ${bowler} ko bulaya hai. ${reasonBit}`;
+    const lines = {
+      matchup: `Shayad ${bowler} isliye aaye kyunki ${striker} ${strikerHand} batter hain. Unke khilaaf ${bowlerType} bowling madad kar sakti hai.`,
+      phase: `Abhi ${plainStageHi(phase)} chal rahe hain. ${captain} shayad isliye ${bowler} ki ${bowlerType} bowling laaye hain.`,
+      quota: `Har bowler ko sirf 4 overs milte hain. ${bowler} ke ${bowlerQuotaRemaining} overs bache hain, shayad isliye badlaav hua.`,
+      recent_boundaries: `Over ${prevOver} mein ${prevOverRuns} runs aaye the. Shayad scoring rokne ke liye ${bowler} ko bulaya gaya.`,
+      set_batter: `${striker} ${strikerRuns} runs par set hain (${strikerBalls} balls). Shayad wicket ke liye ${bowler} aaye hain.`,
+      venue: `Is ground par spin ko zyada madad mili hai. Shayad isliye ${captain} ne ${bowler} ko bulaya.`,
+      form: `Pichle matches ki form dekh kar shayad ${bowler} ko over ${over} diya gaya hai.`,
+    };
+    return lines[topReasonId] || lines.phase;
   }
 
   if (level === "regular") {
-    const reasonBit = {
-      matchup: `${striker} (${strikerHand}) ke khilaaf ${bowler} (${bowlerStyleLabel}) ka matchup shayad main wajah hai (${topReasonPct}%).`,
-      phase: `${phase} phase ke over ${over} mein ${captain} ko lagta hai ki ${bowler} (${bowlerStyleLabel}) sahi option hain (${topReasonPct}%).`,
-      quota: `4-over quota management shayad key factor hai: ${bowler} ke ${bowlerQuotaRemaining} overs baaki hain (${topReasonPct}%).`,
-      recent_boundaries: `Pichle over ${prevOver} mein ${prevOverRuns} runs (${prevOverBoundaries} boundaries) pade, isliye shayad ${bowler} ko laya gaya (${topReasonPct}%).`,
-      set_batter: `${striker} ${strikerRuns} (${strikerBalls} balls) par set hain aur ${ballsRemaining} balls mein ${runsRequired} chahiye, toh ${bowler} shayad breakthrough ke liye aaye (${topReasonPct}%).`,
-    }[topReasonId];
-
-    return `${reasonBit} Doosra factor ${altText} ho sakta hai.`;
+    const altNote = alt ? ` Saath hi ${alt.label.toLowerCase()} bhi wajah ho sakti hai.` : "";
+    const lines = {
+      matchup: `${striker} ${strikerHand} batter hain, isliye ${captain} ko lagta hai ki ${bowler} (${bowlerStyleLabel}) sahi option hain.${altNote}`,
+      phase: `Over ${over} mein (${plainStageHi(phase)}), ${captain} shayad ${bowler} ki ${bowlerStyleLabel} bowling se control chahte hain.${altNote}`,
+      quota: `4-over limit ke hisaab se ${bowler} ke paas ${bowlerQuotaRemaining} overs bache hain, shayad isliye unhe bulaya gaya.${altNote}`,
+      recent_boundaries: `Pichle over ${prevOver} mein ${prevOverRuns} runs (${prevOverBoundaries} boundaries) pade, isliye shayad ${bowler} ko laya gaya.${altNote}`,
+      set_batter: `${striker} ${strikerRuns} (${strikerBalls} balls) par set hain aur ${ballsRemaining} balls mein ${runsRequired} chahiye, toh ${bowler} shayad wicket lene aaye.${altNote}`,
+      venue: `Ground ke purane spin numbers achhe rahe hain, isliye shayad ${captain} ne ${bowler} ko chuna.${altNote}`,
+      form: `Haal ki form dekh kar lagta hai ki ${captain} ne ${striker} ke khilaaf ${bowler} ko laya.${altNote}`,
+    };
+    return lines[topReasonId] || lines.phase;
   }
 
   // nerd
-  const reasonBit = {
-    matchup: `Model inference ke hisaab se ${striker} (${strikerHand}) vs ${bowler} (${bowlerStyleLabel}) matchup likely top reason hai (${topReasonPct}%), aur ${altText} secondary hai.`,
-    phase: `Innings phase (${phase}, over ${over}) shayad primary driver hai (${topReasonPct}%, ${choiceProbPct}% ${bowlerType} prob), aur ${altText} agla factor lagta hai.`,
-    quota: `Quota pressure (${bowler} ${bowlerOversAlreadyBowled}/4 overs) likely main wajah hai (${topReasonPct}%), jabki chase mein ${runsRequired} runs ${ballsRemaining} balls mein chahiye (RRR ${rrrText}).`,
-    recent_boundaries: `Over ${prevOver} ka run bleed (${prevOverRuns} runs, ${prevOverBoundaries} boundaries) shayad ${bowler} ke change ko drive kar raha hai (${topReasonPct}%), aur ${altText} bhi relevant lagta hai.`,
-    set_batter: `Set batter pressure (${striker} ${strikerRuns}/${strikerBalls}, ${wicketsDown} down, RRR ${rrrText}) likely ${bowler} ko laane ki wajah hai (${topReasonPct}%), ${altText} ke saath.`,
-  }[topReasonId];
-
-  return `${reasonBit} (${facts.weightsSource}.)`;
+  const altBit = alt ? ` Doosra factor: ${alt.label.toLowerCase()} (${alt.pct}%).` : "";
+  const lines = {
+    matchup: `Model inference mein ${striker} (${strikerHand}) vs ${bowler} (${bowlerStyleLabel}) ka factor share ${topReasonPct}% hai (over ${over}).${altBit}`,
+    phase: `Innings stage (${phase}, over ${over}) ka factor share ${topReasonPct}% lagta hai (${choiceProbPct}% ${bowlerType} probability, bowler ${bowler}).${altBit}`,
+    quota: `4-over quota (${bowler} ${bowlerOversAlreadyBowled}/4) shayad primary driver hai (${topReasonPct}%), jabki ${runsRequired} runs ${ballsRemaining} balls mein chahiye (RRR ${rrrText}).${altBit}`,
+    recent_boundaries: `Over ${prevOver} ke ${prevOverRuns} runs (${prevOverBoundaries} boundaries) ke baad recent boundaries ka share ${topReasonPct}% hai (${bowler}).${altBit}`,
+    set_batter: `Settled batter (${striker} ${strikerRuns}/${strikerBalls}, RRR ${rrrText}) likely ${bowler} ke change ko drive kar raha hai (${topReasonPct}%).${altBit}`,
+    venue: `Ground spin tendency ka factor share ${topReasonPct}% hai is over ${over} ke change mein.${altBit}`,
+    form: `Pichle 5 matches ki rolling form ka factor share ${topReasonPct}% hai ${bowler} ke selection mein.${altBit}`,
+  };
+  return lines[topReasonId] || lines.phase;
 }
 
-/**
- * Render deterministic template explanation for a bowling decision.
- */
 export function renderTemplate(facts, level = "regular", language = "en") {
   const lvl = ["newbie", "regular", "nerd"].includes(level) ? level : "regular";
   const lang = language === "hinglish" ? "hinglish" : "en";
   return lang === "hinglish" ? hinglishTemplate(facts, lvl) : enTemplate(facts, lvl);
 }
 
-/**
- * Render demo-scripted field shuffle message (never inferred or LLM-generated).
- */
 export function renderFieldShuffleText(shuffle, language = "en") {
   if (language === "hinglish") {
-    return `[Demo-scripted field change] Over ${shuffle.beforeOver} se pehle: ${shuffle.title}. ${shuffle.detail}`;
+    return `Over ${shuffle.beforeOver} se pehle (scripted): ${shuffle.title}. ${shuffle.detail}`;
   }
   return shuffle.detail;
 }

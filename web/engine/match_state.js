@@ -23,7 +23,7 @@ function getPlayerInfo(players, name) {
 
 /**
  * Process a match JSON into a timeline of ball states, bowling decisions,
- * scripted field shuffles, and completed-over summaries.
+ * opening spell cards, scripted field shuffles, and completed-over summaries.
  */
 export function buildMatchTimeline(match) {
   const events = match.events || [];
@@ -31,8 +31,10 @@ export function buildMatchTimeline(match) {
   const oversLimit = Number(match.oversLimit ?? 20);
   const target = Number(match.target ?? 0);
   const totalBalls = oversLimit * 6;
+  const conditions = match.conditions || null;
+  const venueTendency = match.venueTendency || null;
+  const recentForm = match.recentForm || null;
 
-  // Determine first over each batter appears (for future-leakage detection)
   const batterFirstOver = {};
   const bowlerFirstOver = {};
   for (const ev of events) {
@@ -42,18 +44,19 @@ export function buildMatchTimeline(match) {
   }
 
   const allPlayerNames = Array.from(
-    new Set([
-      ...Object.keys(players),
-      ...events.map((e) => e.batter),
-      ...events.map((e) => e.nonStriker),
-      ...events.map((e) => e.bowler),
-      match.teams?.batting?.name,
-      match.teams?.bowling?.name,
-      match.teams?.bowling?.captain,
-    ].filter(Boolean))
+    new Set(
+      [
+        ...Object.keys(players),
+        ...events.map((e) => e.batter),
+        ...events.map((e) => e.nonStriker),
+        ...events.map((e) => e.bowler),
+        match.teams?.batting?.name,
+        match.teams?.bowling?.name,
+        match.teams?.bowling?.captain,
+      ].filter(Boolean)
+    )
   );
 
-  // Group events by 1-based over
   const eventsByOver = new Map();
   for (const ev of events) {
     if (!eventsByOver.has(ev.over)) eventsByOver.set(ev.over, []);
@@ -108,10 +111,12 @@ export function buildMatchTimeline(match) {
     const bowlerOversAlreadyBowled = bowlerOvers[bowler] || 0;
     const bowlerQuotaRemaining = Math.max(0, 4 - bowlerOversAlreadyBowled);
 
-    // Remaining overs by type across available bowlers in squad
     let paceOversRemaining = 0;
     let spinOversRemaining = 0;
     let sameTypeExhaustedCount = 0;
+    const availSpinEcons = [];
+    const availPaceEcons = [];
+
     for (const [name, used] of Object.entries(bowlerOvers)) {
       const info = getPlayerInfo(players, name);
       const rem = Math.max(0, 4 - used);
@@ -120,20 +125,38 @@ export function buildMatchTimeline(match) {
       if (info.bowlingType === bowlerInfo.bowlingType && used >= 4) {
         sameTypeExhaustedCount += 1;
       }
+      if (rem > 0 && recentForm?.players?.[name]?.economy !== undefined) {
+        const econ = Number(recentForm.players[name].economy);
+        if (info.bowlingType === "spin") availSpinEcons.push(econ);
+        else if (info.bowlingType === "pace") availPaceEcons.push(econ);
+      }
     }
+
+    const meanSpinEcon = availSpinEcons.length
+      ? availSpinEcons.reduce((a, b) => a + b, 0) / availSpinEcons.length
+      : 8.0;
+    const meanPaceEcon = availPaceEcons.length
+      ? availPaceEcons.reduce((a, b) => a + b, 0) / availPaceEcons.length
+      : 8.5;
+    const availSpinVsPaceEconDiff = Math.max(-2, Math.min(2, (meanSpinEcon - meanPaceEcon) / 2.0));
+
+    const bowlerRecentEcon = recentForm?.players?.[bowler]?.economy ?? null;
+    const strikerRecentSr = recentForm?.players?.[striker]?.strikeRate ?? null;
+    const batterRecentSrDiff =
+      strikerRecentSr !== null ? Math.max(-2, Math.min(2, (Number(strikerRecentSr) - 135.0) / 30.0)) : 0;
 
     const ballsRemaining = Math.max(0, totalBalls - legalBalls);
     const runsRequired = target > 0 ? Math.max(0, target - scoreRuns) : 0;
     const requiredRate = ballsRemaining > 0 ? (runsRequired * 6) / ballsRemaining : 0;
     const phase = getPhase(over);
 
-    // Detect whether this over is a notable captaincy bowling decision (~10 per match):
-    // Opening bowlers (overs 1-2), bowler type switch, or bringing on a fresh bowler (not continuing the 2-bowler pair).
     const prevType = prevOverBowler ? getPlayerInfo(players, prevOverBowler).bowlingType : null;
-    const isBowlingDecision =
-      over <= 2 ||
-      bowlerInfo.bowlingType !== prevType ||
-      (prevPrevOverBowler !== null && bowler !== prevPrevOverBowler);
+    const isOpeningSpell = over === 1;
+    const isOpeningPair = over <= 2;
+    const isMidInningsChange =
+      over >= 3 &&
+      (bowlerInfo.bowlingType !== prevType ||
+        (prevPrevOverBowler !== null && bowler !== prevPrevOverBowler));
 
     const futurePlayers = allPlayerNames.filter((name) => {
       const bf = batterFirstOver[name];
@@ -147,6 +170,7 @@ export function buildMatchTimeline(match) {
         id: shuffle.id,
         decisionType: "field_shuffle",
         source: "demo-scripted",
+        isKeyMoment: false,
         over,
         beforeSeq: firstEv.seq,
         title: shuffle.title,
@@ -156,43 +180,75 @@ export function buildMatchTimeline(match) {
     }
 
     let overDecisionId = null;
-    if (isBowlingDecision) {
+    const baseState = {
+      over,
+      beforeSeq: firstEv.seq,
+      innings: match.innings ?? 2,
+      phase,
+      bowler,
+      bowlerType: bowlerInfo.bowlingType,
+      bowlerStyleLabel: bowlerInfo.bowlingStyleLabel,
+      bowlerOversAlreadyBowled,
+      bowlerQuotaRemaining,
+      paceOversRemaining,
+      spinOversRemaining,
+      sameTypeExhaustedCount,
+      prevSameTypeMaxed:
+        prevMaxedType === bowlerInfo.bowlingType ||
+        (prevMaxedType !== null && bowlerQuotaRemaining > 0),
+      striker,
+      strikerHand: strikerInfo.battingHand,
+      strikerRuns: strikerStat.runs,
+      strikerBalls: strikerStat.balls,
+      nonStriker,
+      scoreRuns,
+      wicketsDown,
+      target,
+      runsRequired,
+      ballsRemaining,
+      requiredRate,
+      prevOverRuns,
+      prevOverBoundaries,
+      prevOverBowler,
+      conditions,
+      venueTendency,
+      venueSpinShareDiff: Number(venueTendency?.spinShareDiff ?? 0),
+      venueSpinEconDiff: Number(venueTendency?.spinEconDiff ?? 0),
+      hasVenueData: Boolean(venueTendency),
+      recentFormMeta: recentForm
+        ? {
+            windowMatches: recentForm.windowMatches || 5,
+            source: recentForm.source || "scripted for the demo",
+            bowlerRecentEcon,
+            strikerRecentSr,
+          }
+        : null,
+      availSpinVsPaceEconDiff,
+      batterRecentSrDiff,
+      hasFormData: Boolean(recentForm),
+      futurePlayers,
+    };
+
+    if (isOpeningSpell) {
       overDecisionId = `bowl-over-${over}`;
       decisions.push({
+        ...baseState,
+        id: overDecisionId,
+        decisionType: "opening_spell",
+        isKeyMoment: false,
+        title: "Opening spell",
+        note: "Opening spell — no bowling-change choice to explain yet.",
+      });
+    } else if (isMidInningsChange) {
+      overDecisionId = `bowl-over-${over}`;
+      decisions.push({
+        ...baseState,
         id: overDecisionId,
         decisionType: "bowling_change",
-        over,
-        beforeSeq: firstEv.seq,
-        innings: match.innings ?? 2,
-        phase,
-        bowler,
-        bowlerType: bowlerInfo.bowlingType,
-        bowlerStyleLabel: bowlerInfo.bowlingStyleLabel,
-        bowlerOversAlreadyBowled,
-        bowlerQuotaRemaining,
-        paceOversRemaining,
-        spinOversRemaining,
-        sameTypeExhaustedCount,
-        prevSameTypeMaxed: prevMaxedType === bowlerInfo.bowlingType || (prevMaxedType !== null && bowlerQuotaRemaining > 0),
-        striker,
-        strikerHand: strikerInfo.battingHand,
-        strikerRuns: strikerStat.runs,
-        strikerBalls: strikerStat.balls,
-        nonStriker,
-        scoreRuns,
-        wicketsDown,
-        target,
-        runsRequired,
-        ballsRemaining,
-        requiredRate,
-        prevOverRuns,
-        prevOverBoundaries,
-        prevOverBowler,
-        futurePlayers,
+        isKeyMoment: true,
       });
     }
 
-    // Now advance through balls of the over
     let thisOverRuns = 0;
     let thisOverWickets = 0;
     let thisOverBoundaries = 0;
@@ -259,7 +315,10 @@ export function buildMatchTimeline(match) {
         bowler: ev.bowler,
         bowlerType: bowlerInfo.bowlingType,
         bowlerOversCompleted: bowlerOvers[bowler] || 0,
+        bowlerRecentEcon,
+        strikerRecentSr,
         decisionIdAtStart: overDecisionId,
+        isKeyMomentAtStart: Boolean(isMidInningsChange),
         shuffleAtStart: shuffle ? shuffle.id : null,
       });
     }
@@ -275,6 +334,7 @@ export function buildMatchTimeline(match) {
       over,
       afterSeq: overEvents[overEvents.length - 1].seq,
       decisionId: overDecisionId,
+      isOpeningPair,
       preOverState,
       actualRuns: thisOverRuns,
       actualWickets: thisOverWickets,
@@ -284,6 +344,14 @@ export function buildMatchTimeline(match) {
     });
   }
 
+  // Assign "Decision N of M" for genuine mid-innings bowling changes
+  const keyMoments = decisions.filter((d) => d.isKeyMoment);
+  const keyMomentTotal = keyMoments.length;
+  keyMoments.forEach((d, idx) => {
+    d.keyMomentIndex = idx + 1;
+    d.keyMomentTotal = keyMomentTotal;
+  });
+
   return {
     matchMeta: {
       matchId: match.matchId,
@@ -292,14 +360,19 @@ export function buildMatchTimeline(match) {
       innings: match.innings ?? 2,
       oversLimit,
       target,
+      conditions,
+      venueTendency,
+      recentForm,
       battingTeam: match.teams?.batting?.name || "Batting Team",
       battingShort: match.teams?.batting?.short || "BAT",
       bowlingTeam: match.teams?.bowling?.name || "Bowling Team",
       bowlingShort: match.teams?.bowling?.short || "BWL",
       captain: match.teams?.bowling?.captain || "Captain",
       allPlayerNames,
+      keyMomentTotal,
     },
     decisions,
+    keyMoments,
     overSummaries,
     ballSnapshots,
   };

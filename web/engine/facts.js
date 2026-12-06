@@ -1,6 +1,6 @@
 /**
  * Builds the strict allow-listed facts payload for a decision.
- * Every number, name, and label allowed in LLM explanations comes from here.
+ * Every number, name, reason ID, and label allowed in LLM explanations comes from here.
  */
 
 export function buildFacts(decision, reasonResult, matchMeta = {}) {
@@ -12,8 +12,20 @@ export function buildFacts(decision, reasonResult, matchMeta = {}) {
 
   const topReasonPct = Math.round(reasonResult.topReason.probability * 100);
   const choiceProbPct = Math.round(reasonResult.choiceProb * 100);
-  const alt1Pct = Math.round(reasonResult.alternatives[0].probability * 100);
-  const alt2Pct = Math.round(reasonResult.alternatives[1].probability * 100);
+  const shownAlts = (reasonResult.shownAlternatives || []).map((a) => ({
+    id: a.id,
+    label: a.label,
+    pct: Math.round(a.probability * 100),
+  }));
+
+  const domainRules = reasonResult.domainRules || [];
+  const allowedReasonIds = Array.from(
+    new Set([
+      reasonResult.topReason.id,
+      ...shownAlts.map((a) => a.id),
+      ...domainRules.map((r) => r.id),
+    ])
+  );
 
   const allowedNames = Array.from(
     new Set(
@@ -45,15 +57,25 @@ export function buildFacts(decision, reasonResult, matchMeta = {}) {
     decision.strikerBalls,
     decision.bowlerOversAlreadyBowled,
     decision.bowlerQuotaRemaining,
-    4, // T20 4-over quota limit
+    4, // T20 4-over bowler limit
+    6, // First 6 overs (powerplay)
+    5, // Last 5 overs (death)
     decision.prevOverRuns,
     decision.prevOverBoundaries,
     topReasonPct,
     choiceProbPct,
-    alt1Pct,
-    alt2Pct,
+    ...shownAlts.map((a) => a.pct),
+    reasonResult.fitted ? reasonResult.fittedOnDecisions : null,
     reasonResult.fitted ? reasonResult.fittedOnBalls : null,
   ];
+
+  if (allowedReasonIds.includes("form") && decision.recentFormMeta) {
+    rawNumbers.push(
+      decision.recentFormMeta.windowMatches,
+      decision.recentFormMeta.bowlerRecentEcon,
+      decision.recentFormMeta.strikerRecentSr
+    );
+  }
 
   const allowedNumbers = Array.from(
     new Set(
@@ -97,14 +119,16 @@ export function buildFacts(decision, reasonResult, matchMeta = {}) {
     topReasonLabel: reasonResult.topReason.label,
     topReasonPct,
     choiceProbPct,
-    alternatives: reasonResult.alternatives.map((a) => ({
-      id: a.id,
-      label: a.label,
-      pct: Math.round(a.probability * 100),
-    })),
+    alternatives: shownAlts,
+    mostlySingleFactor: Boolean(reasonResult.mostlySingleFactor),
+    allowedReasonIds,
+    conditions: decision.conditions || null,
+    recentFormMeta: decision.recentFormMeta || null,
+    domainRules,
     weightsSource: reasonResult.weightsSource,
     fitted: reasonResult.fitted,
     fittedOnBalls: reasonResult.fittedOnBalls,
+    fittedOnDecisions: reasonResult.fittedOnDecisions,
     allowedNames,
     allowedNumbers,
     rosterNames: matchMeta.allPlayerNames || allowedNames,

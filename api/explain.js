@@ -1,35 +1,44 @@
-import { validateExplanation } from "../web/engine/validator.js";
+import { validateExplanation, LEVEL_CAPS } from "../web/engine/validator.js";
 import { renderTemplate } from "../web/engine/templates.js";
+import { REASON_CATALOG } from "../web/engine/reasons.js";
 
 const MAX_BODY_BYTES = 16 * 1024;
 const DEFAULT_TIMEOUT_MS = 4500;
 const DEFAULT_RATE_WINDOW_MS = 60 * 1000;
 const DEFAULT_RATE_MAX = 30;
-const MAX_OUTPUT_TOKENS = 180;
+const MAX_OUTPUT_TOKENS = 200;
 
 function buildPrompts(facts, level, language) {
+  const caps = LEVEL_CAPS[level] || LEVEL_CAPS.regular;
+  const allowedIds = facts.allowedReasonIds || [facts.topReasonId].filter(Boolean);
+  const allowedListText = allowedIds
+    .map((id) => {
+      if (id === "dew") return `"dew": heavy dew assumption (spin harder to grip)`;
+      if (id === "wind") return `"wind": breezy crosswind assumption`;
+      return `"${id}": ${REASON_CATALOG[id]?.label || id}`;
+    })
+    .join("; ");
+
   const levelGuide = {
-    newbie: "Explain in simple everyday cricket terms for a casual fan. Avoid jargon.",
-    regular: "Explain clearly for a regular T20 viewer. Keep tactical detail light.",
-    nerd: "Give concise analytical phrasing referencing the computed percentages and rates.",
-  }[level] || "Explain clearly for a regular T20 viewer.";
+    newbie: `Max ${caps.maxSentences} short sentences and under 30 words. Use plain everyday words (e.g. "first 6 overs", "left-hander", "only X overs left"). NEVER use words like phase, quota, weight, probability, model, or matchup.`,
+    regular: `Max ${caps.maxSentences} short sentences and under 45 words. Plain T20 talk; NEVER use words like phase, quota, weight, probability, model, or matchup.`,
+    nerd: `Max ${caps.maxSentences} sentences and under 70 words. Analytical style referencing only provided percentages/rates.`,
+  }[level] || `Max ${caps.maxSentences} sentences.`;
 
   const langGuide =
     language === "hinglish"
-      ? "Write in natural conversational Hinglish (Roman script mixing Hindi and English cricket words). Include a hedging word like 'shayad', 'lagta hai', or 'likely'."
-      : "Write in clear English. Include a hedging word like 'likely' or 'probably'.";
+      ? "Write in simple everyday Roman-script Hinglish (not formal Hindi). Include a hedge like 'shayad' or 'lagta hai'."
+      : "Write in clear English. Include a hedge like 'likely' or 'probably'.";
 
   const systemPrompt = [
-    "You phrase cricket tactical inferences into 2-3 short sentences.",
-    "STRICT RULES:",
-    "1. NEVER invent, compute, or add any number, percentage, player name, or team name not explicitly present in the provided JSON facts.",
-    "2. ALWAYS hedge inferences with words like 'likely', 'probably', 'shayad', or 'lagta hai'. Never claim to know the captain's mind or intentions.",
-    "3. NEVER mention events after this decision or speculate about what will happen in the over.",
+    `Return ONLY valid JSON: {"text": "...", "reasons_used": ["<reason_id>"]}.`,
+    `ALLOWED reasons_used IDs (ONLY these causes may be mentioned): [${allowedListText}].`,
+    `STRICTLY FORBIDDEN: inventing any other cause (such as "manage pressure", "build pressure", "break the partnership", "gut feel", or "captain's instinct"), inventing numbers, inventing player/team names, or mentioning future events.`,
+    `Never claim to know the captain's mind.`,
     levelGuide,
     langGuide,
   ].join(" ");
 
-  // Send only minimal structured facts (exclude large roster arrays)
   const compactFacts = {
     over: facts.over,
     prevOver: facts.prevOver,
@@ -53,14 +62,17 @@ function buildPrompts(facts, level, language) {
     requiredRate: facts.requiredRate,
     prevOverRuns: facts.prevOverRuns,
     prevOverBoundaries: facts.prevOverBoundaries,
+    topReasonId: facts.topReasonId,
     topReasonLabel: facts.topReasonLabel,
     topReasonPct: facts.topReasonPct,
     choiceProbPct: facts.choiceProbPct,
     alternatives: facts.alternatives,
+    allowedReasonIds,
+    domainRules: (facts.domainRules || []).map((r) => ({ id: r.id, text: r.text })),
     weightsSource: facts.weightsSource,
   };
 
-  const userPrompt = `Facts JSON:\n${JSON.stringify(compactFacts)}\n\nWrite 2-3 sentences explaining the likely reason for this bowling decision.`;
+  const userPrompt = `Facts JSON:\n${JSON.stringify(compactFacts)}\n\nReturn JSON {"text": "...", "reasons_used": [...]} using ONLY allowed reasons and facts.`;
   return { systemPrompt, userPrompt };
 }
 
@@ -91,25 +103,21 @@ async function callGroq({ fetchImpl, apiKey, model, systemPrompt, userPrompt, ti
           { role: "user", content: userPrompt },
         ],
         max_tokens: MAX_OUTPUT_TOKENS,
-        temperature: 0.3,
+        temperature: 0.2,
       }),
     },
     timeoutMs
   );
-  if (!res.ok) {
-    throw new Error(`Groq HTTP ${res.status}`);
-  }
+  if (!res.ok) throw new Error(`Groq HTTP ${res.status}`);
   const data = await res.json();
   const text = data?.choices?.[0]?.message?.content;
-  if (!text || typeof text !== "string") {
-    throw new Error("Groq empty response");
-  }
+  if (!text || typeof text !== "string") throw new Error("Groq empty response");
   return text.trim();
 }
 
 async function callGemini({ fetchImpl, apiKey, model, systemPrompt, userPrompt, timeoutMs }) {
   const generationConfig = {
-    temperature: 0.3,
+    temperature: 0.2,
     maxOutputTokens: MAX_OUTPUT_TOKENS,
   };
   if (/2\.5|3\./.test(model)) {
@@ -134,21 +142,14 @@ async function callGemini({ fetchImpl, apiKey, model, systemPrompt, userPrompt, 
     },
     timeoutMs
   );
-  if (!res.ok) {
-    throw new Error(`Gemini HTTP ${res.status}`);
-  }
+  if (!res.ok) throw new Error(`Gemini HTTP ${res.status}`);
   const data = await res.json();
   const parts = data?.candidates?.[0]?.content?.parts || [];
   const text = parts.map((p) => p.text || "").join(" ").trim();
-  if (!text) {
-    throw new Error("Gemini empty response");
-  }
+  if (!text) throw new Error("Gemini empty response");
   return text;
 }
 
-/**
- * Factory for testable /api/explain handler.
- */
 export function createExplainHandler(deps = {}) {
   const fetchImpl = deps.fetchImpl || globalThis.fetch;
   const getEnv = deps.getEnv || (() => process.env);
@@ -191,8 +192,8 @@ export function createExplainHandler(deps = {}) {
     }
 
     const { facts, level = "regular", language = "en", templatesOnly = false } = payload || {};
-    if (!facts || !facts.decisionId || !facts.bowler) {
-      res.status(400).json({ error: "Missing required facts payload" });
+    if (!facts || !facts.decisionId || !facts.bowler || facts.decisionType === "opening_spell") {
+      res.status(400).json({ error: "Missing or non-explainable decision facts" });
       return;
     }
 
@@ -203,6 +204,7 @@ export function createExplainHandler(deps = {}) {
     if (templatesOnly) {
       res.status(200).json({
         text: templateText,
+        reasonsUsed: [facts.topReasonId],
         source: "template",
         cached: false,
         validated: true,
@@ -226,6 +228,7 @@ export function createExplainHandler(deps = {}) {
       res.status(429).json({
         error: "Rate limit exceeded; serving template fallback.",
         text: templateText,
+        reasonsUsed: [facts.topReasonId],
         source: "template",
         cached: false,
         validated: true,
@@ -246,19 +249,29 @@ export function createExplainHandler(deps = {}) {
 
     const providers = [];
     if (groqKey && groqModel && !groqKey.startsWith("your_")) {
-      providers.push({ name: "groq", fn: () => callGroq({ fetchImpl, apiKey: groqKey, model: groqModel, systemPrompt, userPrompt, timeoutMs }) });
+      providers.push({
+        name: "groq",
+        fn: () => callGroq({ fetchImpl, apiKey: groqKey, model: groqModel, systemPrompt, userPrompt, timeoutMs }),
+      });
     }
     if (geminiKey && geminiModel && !geminiKey.startsWith("your_")) {
-      providers.push({ name: "gemini", fn: () => callGemini({ fetchImpl, apiKey: geminiKey, model: geminiModel, systemPrompt, userPrompt, timeoutMs }) });
+      providers.push({
+        name: "gemini",
+        fn: () => callGemini({ fetchImpl, apiKey: geminiKey, model: geminiModel, systemPrompt, userPrompt, timeoutMs }),
+      });
     }
 
     for (const provider of providers) {
       try {
-        const candidateText = await provider.fn();
-        const verdict = validateExplanation(candidateText, facts);
+        const candidateRaw = await provider.fn();
+        const verdict = validateExplanation(candidateRaw, facts, {
+          level: lvl,
+          requireReasonsUsed: true,
+        });
         if (verdict.ok) {
           const result = {
             text: verdict.text,
+            reasonsUsed: verdict.reasonsUsed || [facts.topReasonId],
             source: provider.name,
             cached: false,
             validated: true,
@@ -275,9 +288,9 @@ export function createExplainHandler(deps = {}) {
       }
     }
 
-    // Fallback to deterministic template
     const fallbackResult = {
       text: templateText,
+      reasonsUsed: [facts.topReasonId],
       source: "template",
       cached: false,
       validated: true,

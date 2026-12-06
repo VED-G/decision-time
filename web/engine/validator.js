@@ -1,8 +1,41 @@
 /**
  * Strict output validator for LLM explanations.
- * Rejects any text with unallowed numbers, unallowed player/team names,
- * missing hedging words for inferences, or future-event leakage.
+ * Enforces:
+ *  - reasons_used subset of facts.allowedReasonIds (when provided or required)
+ *  - word and sentence caps per fan level (newbie ~30, regular ~45, nerd ~70)
+ *  - no technical jargon at newbie/regular ("phase", "quota", "weight", "probability", "model", "matchup")
+ *  - no banned invented causes in English or Hinglish (e.g. "manage pressure", "break the partnership")
+ *  - hedging required for inferences
+ *  - strict number & entity allow-lists and future-leakage guards
  */
+
+export const LEVEL_CAPS = {
+  newbie: { maxWords: 32, maxSentences: 2 },
+  regular: { maxWords: 48, maxSentences: 3 },
+  nerd: { maxWords: 75, maxSentences: 4 },
+};
+
+const JARGON_REGEX = /\b(phases?|quotas?|weights?|probabilit(?:y|ies)|models?|matchups?)\b/i;
+
+const BANNED_CAUSE_PATTERNS = [
+  /\bmanage\s+(?:the\s+)?pressure\b/i,
+  /\bbuild(?:ing)?\s+pressure\b/i,
+  /\bcreate\s+pressure\b/i,
+  /\bput\s+pressure\b/i,
+  /\bunder\s+pressure\b/i,
+  /\bbreak\s+(?:the|this)\s+partnership\b/i,
+  /\bpartnership\s+tod(?:ne|na)\b/i,
+  /\bsajhedari\s+tod\b/i,
+  /\bpressure\s+manage\b/i,
+  /\bpressure\s+bana(?:ne|na)\b/i,
+  /\bpressure\s+daal(?:ne|na)\b/i,
+  /\bdabav\s+(?:bana|daal)\b/i,
+  /\bgut\s+feel(?:ing)?\b/i,
+  /\bcaptain(?:'s)?\s+(?:instinct|hunch|mind|gut)\b/i,
+  /\bmental\s+edge\b/i,
+  /\bpsychological\b/i,
+  /\bwanted\s+to\s+confuse\b/i,
+];
 
 const HEDGE_PATTERNS = [
   /\blikely\b/i,
@@ -36,21 +69,22 @@ const FUTURE_LEAKAGE_PATTERNS = [
   /\bthis over (?:went|goes|cost|yielded|took|produced)\b/i,
 ];
 
-// Common non-person capitalized words at sentence starts or cricket terms
 const SAFE_CAPITALIZED_WORDS = new Set([
-  "Over", "Powerplay", "Middle", "Death", "Captain", "Spin", "Pace",
-  "Left", "Right", "However", "With", "After", "Because", "Since",
+  "Over", "Overs", "Powerplay", "Middle", "Death", "Captain", "Spin", "Pace",
+  "Spinner", "Pacer", "Left", "Right", "However", "With", "After", "Because", "Since",
   "This", "That", "They", "Their", "Given", "Bringing", "Turning",
-  "Switching", "Another", "Meanwhile", "Also", "Plus", "Still",
-  "Likely", "Probably", "Maybe", "Shayad", "Kyunki", "Lekin",
-  "Yahan", "Isliye", "Abhi", "Pichle", "Agle", "Model", "Data",
+  "Switching", "Another", "Meanwhile", "Also", "Plus", "Still", "Heavy", "Breezy",
+  "Likely", "Probably", "Maybe", "Shayad", "Kyunki", "Lekin", "Aur",
+  "Yahan", "Isliye", "Abhi", "Pichle", "Agle", "Model", "Data", "Factor",
   "English", "Hinglish", "T20", "IPL", "LHB", "RHB", "RRR",
   "Batter", "Bowler", "Wicket", "Wickets", "Quota", "Matchup",
   "Phase", "Runs", "Balls", "Target", "Innings", "Chasing", "Need",
   "Needs", "Needed", "Only", "Just", "Here", "The", "At", "In",
   "On", "For", "From", "To", "As", "When", "While", "Although",
   "Though", "Yet", "So", "Or", "And", "But", "If", "No", "Not",
-  "One", "Two", "Three", "Four", "Six", "A", "An",
+  "One", "Two", "Three", "Four", "Five", "Six", "A", "An", "Fast", "Slow",
+  "First", "Last", "Stage", "Ground", "Dew", "Wind", "Form", "Recent",
+  "Early", "Late", "Fresh", "Settled", "Boundaries", "Boundary",
 ]);
 
 function isNumberAllowed(numStr, facts) {
@@ -60,9 +94,7 @@ function isNumberAllowed(numStr, facts) {
 
   for (const allowed of facts.allowedNumbers || []) {
     if (Math.abs(val - allowed) < 1e-6) return true;
-    // Allow integer rounding of allowed decimals (e.g., 10.2 -> 10)
     if (Math.abs(val - Math.round(allowed)) < 1e-6) return true;
-    // Allow 1-decimal rounding of allowed decimals (e.g., 10.24 -> 10.2)
     if (Math.abs(val - Number(allowed.toFixed(1))) < 1e-6) return true;
   }
   return false;
@@ -72,31 +104,131 @@ function escapeRegex(str) {
   return str.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
+function countWords(text) {
+  const tokens = text.trim().split(/\s+/).filter(Boolean);
+  return tokens.length;
+}
+
+function countSentences(text) {
+  // Strip decimal points inside numbers before counting sentence boundaries
+  const noDecimals = text.replace(/\d+\.\d+/g, (m) => m.replace(".", "_"));
+  const parts = noDecimals
+    .split(/[.!?]+/)
+    .map((s) => s.trim())
+    .filter((s) => s.length > 0 && !/^\([^)]+\)$/.test(s));
+  return parts.length;
+}
+
 /**
- * Validate LLM text against computed facts.
- * Returns { ok: boolean, reason: string | null, text: string }.
+ * Normalize input that may be either a plain string, a JSON string
+ * `{"text":"...","reasons_used":[...]}`, or a parsed object.
  */
-export function validateExplanation(text, facts) {
+export function parseStructuredReply(input) {
+  if (input && typeof input === "object" && !Array.isArray(input)) {
+    return {
+      text: typeof input.text === "string" ? input.text : "",
+      reasonsUsed: Array.isArray(input.reasons_used) ? input.reasons_used : null,
+      hadStructuredPayload: true,
+    };
+  }
+  if (typeof input === "string") {
+    const cleaned = input
+      .trim()
+      .replace(/^```(?:json)?\s*/i, "")
+      .replace(/\s*```$/i, "")
+      .trim();
+    if (cleaned.startsWith("{") && cleaned.endsWith("}")) {
+      try {
+        const parsed = JSON.parse(cleaned);
+        if (parsed && typeof parsed.text === "string") {
+          return {
+            text: parsed.text,
+            reasonsUsed: Array.isArray(parsed.reasons_used) ? parsed.reasons_used : null,
+            hadStructuredPayload: true,
+          };
+        }
+      } catch {
+        // Fall through to plain text validation
+      }
+    }
+    return { text: input, reasonsUsed: null, hadStructuredPayload: false };
+  }
+  return { text: "", reasonsUsed: null, hadStructuredPayload: false };
+}
+
+/**
+ * Validate LLM text (and optional reasons_used array) against computed facts and level rules.
+ * Returns { ok: boolean, reason: string | null, text: string, reasonsUsed: string[] | null }.
+ */
+export function validateExplanation(input, facts, options = {}) {
+  const { level = null, requireReasonsUsed = false } = options;
+  const { text, reasonsUsed } = parseStructuredReply(input);
+
   if (typeof text !== "string" || text.trim().length < 10) {
-    return { ok: false, reason: "empty_or_too_short", text: "" };
+    return { ok: false, reason: "empty_or_too_short", text: "", reasonsUsed };
   }
   const trimmed = text.trim();
   if (trimmed.length > 650) {
-    return { ok: false, reason: "too_long", text: trimmed };
+    return { ok: false, reason: "too_long", text: trimmed, reasonsUsed };
   }
 
-  // 1. Hedging required for inferences (bowling_change)
-  if ((facts.decisionType || "bowling_change") === "bowling_change") {
-    const hasHedge = HEDGE_PATTERNS.some((re) => re.test(trimmed));
-    if (!hasHedge) {
-      return { ok: false, reason: "missing_hedge", text: trimmed };
+  // 0. Check reasons_used subset against facts.allowedReasonIds
+  if (requireReasonsUsed && (!Array.isArray(reasonsUsed) || reasonsUsed.length === 0)) {
+    return { ok: false, reason: "missing_reasons_used", text: trimmed, reasonsUsed };
+  }
+  if (Array.isArray(reasonsUsed)) {
+    if (reasonsUsed.length === 0) {
+      return { ok: false, reason: "empty_reasons_used", text: trimmed, reasonsUsed };
+    }
+    const allowedIds = new Set(facts.allowedReasonIds || [facts.topReasonId].filter(Boolean));
+    for (const rid of reasonsUsed) {
+      if (typeof rid !== "string" || !allowedIds.has(rid)) {
+        return { ok: false, reason: `unallowed_reason_id:${rid}`, text: trimmed, reasonsUsed };
+      }
     }
   }
 
-  // 2. Future-event leakage checks (check before number allow-list for clearer diagnostics)
+  // 1. Word & sentence caps for the active level
+  if (level && LEVEL_CAPS[level]) {
+    const { maxWords, maxSentences } = LEVEL_CAPS[level];
+    const wc = countWords(trimmed);
+    const sc = countSentences(trimmed);
+    if (wc > maxWords) {
+      return { ok: false, reason: `word_cap_exceeded:${wc}>${maxWords}`, text: trimmed, reasonsUsed };
+    }
+    if (sc > maxSentences) {
+      return { ok: false, reason: `sentence_cap_exceeded:${sc}>${maxSentences}`, text: trimmed, reasonsUsed };
+    }
+  }
+
+  // 2. Jargon ban at Newbie and Regular levels
+  if (level === "newbie" || level === "regular") {
+    const jm = trimmed.match(JARGON_REGEX);
+    if (jm) {
+      return { ok: false, reason: `jargon_at_level:${jm[0].toLowerCase()}`, text: trimmed, reasonsUsed };
+    }
+  }
+
+  // 3. Banned invented-cause phrases (English & Hinglish)
+  for (const re of BANNED_CAUSE_PATTERNS) {
+    const bm = trimmed.match(re);
+    if (bm) {
+      return { ok: false, reason: `banned_cause_phrase:${bm[0].toLowerCase()}`, text: trimmed, reasonsUsed };
+    }
+  }
+
+  // 4. Hedging required for inferences
+  if ((facts.decisionType || "bowling_change") === "bowling_change") {
+    const hasHedge = HEDGE_PATTERNS.some((re) => re.test(trimmed));
+    if (!hasHedge) {
+      return { ok: false, reason: "missing_hedge", text: trimmed, reasonsUsed };
+    }
+  }
+
+  // 5. Future-event leakage checks
   for (const re of FUTURE_LEAKAGE_PATTERNS) {
     if (re.test(trimmed)) {
-      return { ok: false, reason: "future_leakage_phrase", text: trimmed };
+      return { ok: false, reason: "future_leakage_phrase", text: trimmed, reasonsUsed };
     }
   }
 
@@ -107,34 +239,33 @@ export function validateExplanation(text, facts) {
   for (const m of overMentions) {
     const mentionedOver = Number(m[1]);
     if (Number.isFinite(mentionedOver) && mentionedOver > Number(facts.over)) {
-      return { ok: false, reason: `future_over:${mentionedOver}`, text: trimmed };
+      return { ok: false, reason: `future_over:${mentionedOver}`, text: trimmed, reasonsUsed };
     }
   }
 
-  // 3. Number allow-list check (handles percentages and rounded numbers)
+  // 6. Number allow-list check (handles percentages and rounded numbers)
   const numMatches = trimmed.match(/\b\d+(?:\.\d+)?%?/g) || [];
   for (const token of numMatches) {
-    // Allow "T20" token specifically
     const idx = trimmed.indexOf(token);
     if (token === "20" && idx > 0 && trimmed[idx - 1].toUpperCase() === "T") {
       continue;
     }
     if (!isNumberAllowed(token, facts)) {
-      return { ok: false, reason: `unallowed_number:${token}`, text: trimmed };
+      return { ok: false, reason: `unallowed_number:${token}`, text: trimmed, reasonsUsed };
     }
   }
 
-  // 4. Disallowed match roster names (players/teams from the match not in current decision facts)
+  // 7. Disallowed match roster names
   const allowedLower = new Set((facts.allowedNames || []).map((n) => n.toLowerCase()));
   for (const name of facts.rosterNames || []) {
     if (allowedLower.has(name.toLowerCase())) continue;
     const re = new RegExp(`\\b${escapeRegex(name)}\\b`, "i");
     if (re.test(trimmed)) {
-      return { ok: false, reason: `unallowed_entity:${name}`, text: trimmed };
+      return { ok: false, reason: `unallowed_entity:${name}`, text: trimmed, reasonsUsed };
     }
   }
 
-  // 5. Catch arbitrary multi-word Proper Names (e.g. "Virat Kohli", "Fake Player") not in allowedNames
+  // 8. Arbitrary multi-word Proper Names not in allowedNames
   const allowedTokenSet = new Set();
   for (const name of facts.allowedNames || []) {
     for (const part of name.split(/\s+/)) {
@@ -149,18 +280,18 @@ export function validateExplanation(text, facts) {
       (p) => SAFE_CAPITALIZED_WORDS.has(p) || allowedTokenSet.has(p.toLowerCase())
     );
     if (!allSafe) {
-      return { ok: false, reason: `unallowed_entity:${pair}`, text: trimmed };
+      return { ok: false, reason: `unallowed_entity:${pair}`, text: trimmed, reasonsUsed };
     }
   }
 
-  // 6. Reject mentions of future-only players
+  // 9. Future-only players
   for (const fp of facts.futurePlayers || []) {
     if (allowedLower.has(fp.toLowerCase())) continue;
     const re = new RegExp(`\\b${escapeRegex(fp)}\\b`, "i");
     if (re.test(trimmed)) {
-      return { ok: false, reason: `future_player:${fp}`, text: trimmed };
+      return { ok: false, reason: `future_player:${fp}`, text: trimmed, reasonsUsed };
     }
   }
 
-  return { ok: true, reason: null, text: trimmed };
+  return { ok: true, reason: null, text: trimmed, reasonsUsed };
 }

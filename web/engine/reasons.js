@@ -3,15 +3,20 @@
  * Consumes pre-decision match state and active Model B weights (fitted or fallback).
  */
 
+export const DEFAULT_ALTERNATIVE_MIN_SHARE = 0.2;
+export const DEFAULT_DOMINANT_SHARE_THRESHOLD = 0.6;
+
 export const REASON_CATALOG = {
-  matchup: { id: "matchup", label: "Batter-bowler matchup" },
-  phase: { id: "phase", label: "Innings phase" },
-  quota: { id: "quota", label: "Bowler 4-over quota" },
-  recent_boundaries: { id: "recent_boundaries", label: "Recent boundaries & run bleed" },
-  set_batter: { id: "set_batter", label: "Set batter & wickets state" },
+  matchup: { id: "matchup", label: "Left/right batter matchup" },
+  phase: { id: "phase", label: "Stage of the innings" },
+  quota: { id: "quota", label: "4-over bowler limit" },
+  recent_boundaries: { id: "recent_boundaries", label: "Boundaries in the last over" },
+  set_batter: { id: "set_batter", label: "Settled batter & wickets" },
+  venue: { id: "venue", label: "Ground spin tendency" },
+  form: { id: "form", label: "Recent match form" },
 };
 
-const REQUIRED_FEATURE_KEYS = [
+const CORE_FEATURE_KEYS = [
   "phase_middle",
   "phase_death",
   "wickets_down",
@@ -23,16 +28,20 @@ const REQUIRED_FEATURE_KEYS = [
   "set_batter_score",
 ];
 
-/**
- * Validate weights structure before using it in scoring.
- */
+const OPTIONAL_FEATURE_KEYS = [
+  "venue_spin_share_diff",
+  "venue_spin_econ_diff",
+  "avail_spin_vs_pace_econ_diff",
+  "batter_recent_sr_diff",
+];
+
 export function isValidWeights(weights) {
   if (!weights || typeof weights !== "object") return false;
   const mb = weights.modelB;
   if (!mb || typeof mb !== "object") return false;
   if (typeof mb.intercept !== "number" || !Number.isFinite(mb.intercept)) return false;
   if (!mb.features || typeof mb.features !== "object") return false;
-  for (const key of REQUIRED_FEATURE_KEYS) {
+  for (const key of CORE_FEATURE_KEYS) {
     if (typeof mb.features[key] !== "number" || !Number.isFinite(mb.features[key])) {
       return false;
     }
@@ -40,10 +49,6 @@ export function isValidWeights(weights) {
   return true;
 }
 
-/**
- * Extract Model B feature values from a pre-over decision state.
- * Shared feature definition between JS engine and Python Tier 2 pipeline.
- */
 export function extractFeatures(state) {
   const phase = state.phase || "powerplay";
   const phaseMiddle = phase === "middle" ? 1 : 0;
@@ -75,6 +80,10 @@ export function extractFeatures(state) {
     prev_over_runs_high: prevOverRunsHigh,
     prev_over_boundaries: prevOverBoundariesScaled,
     set_batter_score: setBatterScore,
+    venue_spin_share_diff: Number(state.venueSpinShareDiff ?? 0),
+    venue_spin_econ_diff: Number(state.venueSpinEconDiff ?? 0),
+    avail_spin_vs_pace_econ_diff: Number(state.availSpinVsPaceEconDiff ?? 0),
+    batter_recent_sr_diff: Number(state.batterRecentSrDiff ?? 0),
   };
 }
 
@@ -94,8 +103,55 @@ function softmax(scores, temperature = 1.0) {
 }
 
 /**
- * Score the 5 candidate reasons from active Model B weights and return
- * topReason, confidence, and 2 alternatives.
+ * Evaluate non-fitted domain assumptions (dew and wind) separately from Model B weights.
+ * Never mixed into fitted factor shares.
+ */
+export function evaluateDomainRules(state) {
+  const rules = [];
+  const dew = state.conditions?.dew;
+  const wind = state.conditions?.wind;
+  const chosenType = state.bowlerType === "spin" ? "spin" : "pace";
+
+  if (dew === "heavy" && chosenType === "pace") {
+    rules.push({
+      id: "dew",
+      label: "Heavy dew (assumption, not fitted)",
+      text: "Heavy dew makes spin harder to grip, which favours pace.",
+      sourceTag: "assumption, not fitted",
+    });
+  } else if (dew === "heavy" && chosenType === "spin") {
+    rules.push({
+      id: "dew",
+      label: "Heavy dew note (assumption, not fitted)",
+      text: "Heavy dew usually makes spin harder to grip, so turning to spin goes against the dew assumption.",
+      sourceTag: "assumption, not fitted",
+    });
+  }
+
+  if (wind === "breezy" && chosenType === "pace") {
+    rules.push({
+      id: "wind",
+      label: "Breezy wind (assumption, not fitted)",
+      text: "Breezy conditions can offer extra drift or crosswind movement for pace.",
+      sourceTag: "assumption, not fitted",
+    });
+  }
+
+  return rules;
+}
+
+export function formatWeightsSource(weights) {
+  const fitted = Boolean(weights?.fitted) && Number(weights?.fittedOnBalls) > 0;
+  if (!fitted) return "demo assumptions";
+  const overs = Number(weights.fittedOnDecisions ?? 0).toLocaleString("en-US");
+  const balls = Number(weights.fittedOnBalls ?? 0).toLocaleString("en-US");
+  return `fitted on ${overs} overs (${balls} balls)`;
+}
+
+/**
+ * Score candidate reasons from active Model B weights.
+ * Returns topReason, shownAlternatives (at most 1 if >= threshold),
+ * mostlySingleFactor flag, and separate domainRules.
  */
 export function scoreReasons(state, activeWeights, fallbackWeights = null) {
   let weights = activeWeights;
@@ -112,15 +168,17 @@ export function scoreReasons(state, activeWeights, fallbackWeights = null) {
   const w = mb.features;
 
   let logitSpin = mb.intercept;
-  for (const key of REQUIRED_FEATURE_KEYS) {
-    logitSpin += w[key] * x[key];
+  for (const key of [...CORE_FEATURE_KEYS, ...OPTIONAL_FEATURE_KEYS]) {
+    if (typeof w[key] === "number" && Number.isFinite(w[key])) {
+      logitSpin += w[key] * x[key];
+    }
   }
   const pSpin = sigmoid(logitSpin);
   const chosenType = state.bowlerType === "spin" ? "spin" : "pace";
   const choiceProb = chosenType === "spin" ? pSpin : 1 - pSpin;
   const dir = chosenType === "spin" ? 1 : -1;
 
-  // Phase directional contribution: powerplay uses intercept; middle/death use intercept + phase delta.
+  // Stage of the innings: powerplay uses intercept; middle/death use intercept + phase delta.
   const phaseActive = true;
   let phaseLogit = mb.intercept;
   if (x.phase_middle > 0) {
@@ -130,11 +188,9 @@ export function scoreReasons(state, activeWeights, fallbackWeights = null) {
   }
   const phaseContrib = dir * phaseLogit;
 
-  // Matchup: LHB vs spin/pace, plus bowler-type matchup signal if striker is RHB against leg/off-spin or pace
   const matchupActive = x.striker_lhb > 0;
   const matchupContrib = matchupActive ? dir * w.striker_lhb * x.striker_lhb : 0;
 
-  // Quota: active when overs remaining between pace and spin differ OR same-type bowler(s) hit 4/4 quota
   const exhaustedCount = Number(state.sameTypeExhaustedCount ?? 0);
   const quotaPressure =
     Boolean(state.prevSameTypeMaxed) ||
@@ -148,13 +204,14 @@ export function scoreReasons(state, activeWeights, fallbackWeights = null) {
       )
     : 0;
 
-  // Recent boundaries: active when previous over conceded >= 10 runs or >= 2 boundaries
-  const recentActive = state.over > 1 && (Number(state.prevOverRuns ?? 0) >= 10 || Number(state.prevOverBoundaries ?? 0) >= 2);
+  const recentActive =
+    state.over > 1 &&
+    (Number(state.prevOverRuns ?? 0) >= 10 || Number(state.prevOverBoundaries ?? 0) >= 2);
   const recentContrib = recentActive
-    ? Math.abs(w.prev_over_runs_high) * x.prev_over_runs_high + Math.abs(w.prev_over_boundaries) * x.prev_over_boundaries
+    ? Math.abs(w.prev_over_runs_high) * x.prev_over_runs_high +
+      Math.abs(w.prev_over_boundaries) * x.prev_over_boundaries
     : 0;
 
-  // Set batter & wickets state: active when striker has faced > 12 balls (or >= 20 runs)
   const setBatterActive = Number(state.strikerBalls ?? 0) >= 15 || Number(state.strikerRuns ?? 0) >= 22;
   const setBatterContrib = setBatterActive
     ? Math.abs(w.set_batter_score) * x.set_batter_score + Math.abs(w.wickets_down) * x.wickets_down
@@ -168,7 +225,26 @@ export function scoreReasons(state, activeWeights, fallbackWeights = null) {
     { id: "set_batter", active: setBatterActive, contrib: setBatterContrib },
   ];
 
-  // Inactive reasons receive a low floor score so active computed reasons rank ahead of absent triggers.
+  // Optional fitted venue & form reasons (included only when data & signal exist)
+  if (state.hasVenueData && typeof w.venue_spin_share_diff === "number") {
+    const vc =
+      dir *
+      (w.venue_spin_share_diff * x.venue_spin_share_diff +
+        (w.venue_spin_econ_diff ?? 0) * x.venue_spin_econ_diff);
+    const vActive = Math.abs(x.venue_spin_share_diff) >= 0.015 || Math.abs(x.venue_spin_econ_diff) >= 0.1;
+    rawList.push({ id: "venue", active: vActive, contrib: vc });
+  }
+
+  if (state.hasFormData && typeof w.avail_spin_vs_pace_econ_diff === "number") {
+    const fc =
+      dir *
+      (w.avail_spin_vs_pace_econ_diff * x.avail_spin_vs_pace_econ_diff +
+        (w.batter_recent_sr_diff ?? 0) * x.batter_recent_sr_diff);
+    const fActive =
+      Math.abs(x.avail_spin_vs_pace_econ_diff) >= 0.15 || Math.abs(x.batter_recent_sr_diff) >= 0.25;
+    rawList.push({ id: "form", active: fActive, contrib: fc });
+  }
+
   const scores = rawList.map((r) => (r.active ? Math.max(0.05, r.contrib) : -1.5));
   const probs = softmax(scores, mb.temperature ?? 1.0);
 
@@ -183,21 +259,44 @@ export function scoreReasons(state, activeWeights, fallbackWeights = null) {
     }))
     .sort((a, b) => b.probability - a.probability);
 
+  const altMinShare = Number(
+    weights.uiConfig?.alternativeMinShare ?? DEFAULT_ALTERNATIVE_MIN_SHARE
+  );
+  const dominantThreshold = Number(
+    weights.uiConfig?.dominantShareThreshold ?? DEFAULT_DOMINANT_SHARE_THRESHOLD
+  );
+
+  const topReason = ranked[0];
+  const candidateAlt = ranked[1];
+  const showAlt =
+    candidateAlt &&
+    candidateAlt.active &&
+    candidateAlt.probability >= altMinShare &&
+    topReason.probability < dominantThreshold;
+
+  const shownAlternatives = showAlt ? [candidateAlt] : [];
+  const mostlySingleFactor = shownAlternatives.length === 0;
+
   const fitted = Boolean(weights.fitted) && Number(weights.fittedOnBalls) > 0;
-  const weightsSource = fitted
-    ? `fitted on ${Number(weights.fittedOnBalls).toLocaleString("en-US")} balls`
-    : "demo assumptions";
+  const weightsSource = formatWeightsSource(weights);
+  const domainRules = evaluateDomainRules(state);
 
   return {
     chosenType,
     choiceProb,
     choiceProbPct: Math.round(choiceProb * 100),
-    topReason: ranked[0],
-    confidence: ranked[0].probability,
+    topReason,
+    modelShare: topReason.probability,
+    confidence: topReason.probability,
     alternatives: ranked.slice(1, 3),
+    shownAlternatives,
+    mostlySingleFactor,
+    alternativeMinShare: altMinShare,
     allReasons: ranked,
+    domainRules,
     weightsSource,
     fitted,
     fittedOnBalls: Number(weights.fittedOnBalls ?? 0),
+    fittedOnDecisions: Number(weights.fittedOnDecisions ?? 0),
   };
 }
