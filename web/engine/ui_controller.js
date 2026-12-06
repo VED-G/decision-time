@@ -17,7 +17,9 @@ export const VIEW_MODES = {
 
 export function resolveRouteFromHash(hash = "") {
   const clean = String(hash || "").trim().toLowerCase();
-  return clean === "#demo" || clean.startsWith("#demo/") ? "app" : "landing";
+  if (clean === "#demo" || clean.startsWith("#demo/")) return "demo";
+  if (clean === "#how" || clean.startsWith("#how/")) return "how";
+  return "landing";
 }
 
 export function createInitialViewState(timeline, mode = VIEW_MODES.KEY_MOMENTS) {

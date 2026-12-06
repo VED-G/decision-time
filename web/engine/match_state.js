@@ -290,7 +290,9 @@ export function buildMatchTimeline(match) {
       ballsRemaining,
     };
 
-    for (const ev of overEvents) {
+    for (let evIdx = 0; evIdx < overEvents.length; evIdx++) {
+      const ev = overEvents[evIdx];
+      const isFirstBallOfOver = evIdx === 0;
       const bStat = ensureBatter(ev.batter);
       const totalBallRuns = Number(ev.runsBatter || 0) + Number(ev.runsExtras || 0);
       scoreRuns += totalBallRuns;
@@ -343,9 +345,9 @@ export function buildMatchTimeline(match) {
         bowlerOversCompleted: bowlerOvers[bowler] || 0,
         bowlerRecentEcon,
         strikerRecentSr,
-        decisionIdAtStart: overDecisionId,
-        isKeyMomentAtStart: Boolean(isMidInningsChange),
-        shuffleAtStart: shuffle ? shuffle.id : null,
+        decisionIdAtStart: isFirstBallOfOver ? overDecisionId : null,
+        isKeyMomentAtStart: isFirstBallOfOver ? Boolean(isMidInningsChange) : false,
+        shuffleAtStart: isFirstBallOfOver && shuffle ? shuffle.id : null,
       });
     }
 

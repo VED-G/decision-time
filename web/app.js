@@ -26,6 +26,8 @@ const state = {
   testSummary: null,
   pregenerated: null,
   route: "landing",
+  previousRoute: null,
+  enteredViaAppNav: false,
   mode: VIEW_MODES.KEY_MOMENTS,
   ballIndex: 0,
   atDecisionPoint: true,
@@ -35,7 +37,7 @@ const state = {
   level: "regular",
   language: "en",
   templatesOnly: false,
-  lastExplanationSource: "template",
+  lastExplanationSource: "n/a yet",
   clientCache: new Map(),
   currentDecision: null,
   currentFacts: null,
@@ -77,7 +79,7 @@ async function init() {
 
   bindEvents();
   renderLandingPreview();
-  renderSystemPanel();
+  renderHowScreen();
   syncRouteFromHash(false);
 }
 
@@ -96,44 +98,37 @@ function renderLandingPreview() {
 }
 
 function syncRouteFromHash(moveFocus = true) {
+  const prev = state.route;
   const nextRoute = resolveRouteFromHash(window.location.hash);
+  if (prev !== nextRoute) {
+    state.previousRoute = prev;
+  }
   state.route = nextRoute;
-  const isApp = nextRoute === "app";
-  el("landingScreen").classList.toggle("hidden", isApp);
-  el("appScreen").classList.toggle("hidden", !isApp);
 
-  if (isApp) {
+  el("landingScreen").classList.toggle("hidden", nextRoute !== "landing");
+  el("demoScreen").classList.toggle("hidden", nextRoute !== "demo");
+  el("howScreen").classList.toggle("hidden", nextRoute !== "how");
+
+  if (nextRoute === "demo") {
     renderCurrentBall();
-    if (moveFocus) {
-      el("appHeading").focus();
-    }
+    if (moveFocus) el("appHeading").focus();
+  } else if (nextRoute === "how") {
+    stopPlay();
+    renderHowScreen();
+    window.scrollTo(0, 0);
+    if (moveFocus) el("howHeading").focus();
   } else {
     stopPlay();
+    if (moveFocus) el("landingHeading").focus();
   }
 }
 
-function openDemoApp({ openHowPanel = false } = {}) {
-  const initView = createInitialViewState(state.timeline, VIEW_MODES.KEY_MOMENTS);
-  state.mode = initView.mode;
-  state.ballIndex = initView.ballIndex;
-  state.atDecisionPoint = initView.atDecisionPoint;
-
-  el("modeKeyBtn").classList.add("active");
-  el("modeFullBtn").classList.remove("active");
-  el("modeHeaderPill").textContent = "Key moments";
-
-  if (window.location.hash !== "#demo") {
-    window.location.hash = "#demo";
+function navigateToHash(targetHash) {
+  state.enteredViaAppNav = true;
+  if (window.location.hash !== targetHash) {
+    window.location.hash = targetHash;
   } else {
     syncRouteFromHash(true);
-  }
-
-  if (openHowPanel) {
-    const mobileHow = el("howPanel");
-    if (mobileHow) mobileHow.open = true;
-    const target =
-      window.innerWidth >= 1024 ? el("desktopHowDock") : el("howPanel");
-    target?.scrollIntoView({ behavior: "auto", block: "start" });
   }
 }
 
@@ -154,12 +149,24 @@ function bindEvents() {
 
   el("themeToggle").addEventListener("click", toggleTheme);
   el("landingThemeToggle").addEventListener("click", toggleTheme);
+  el("howThemeToggle").addEventListener("click", toggleTheme);
 
-  el("tryDemoBtn").addEventListener("click", () => openDemoApp({ openHowPanel: false }));
-  el("landingHowBtn").addEventListener("click", () => openDemoApp({ openHowPanel: true }));
+  // Navigation between "/", "#demo", and "#how" — never resets existing demo state
+  el("tryDemoBtn").addEventListener("click", () => navigateToHash("#demo"));
+  el("howTryDemoBtn").addEventListener("click", () => navigateToHash("#demo"));
+  el("landingHowBtn").addEventListener("click", () => navigateToHash("#how"));
+  el("infoBtn").addEventListener("click", () => navigateToHash("#how"));
   el("skipIntroLink").addEventListener("click", (e) => {
     e.preventDefault();
-    openDemoApp({ openHowPanel: false });
+    navigateToHash("#demo");
+  });
+
+  el("howBackBtn").addEventListener("click", () => {
+    if (state.enteredViaAppNav && (state.previousRoute === "demo" || state.previousRoute === "landing")) {
+      window.history.back();
+      return;
+    }
+    navigateToHash("#demo");
   });
 
   el("expandChipsBtn").addEventListener("click", () => {
@@ -221,8 +228,8 @@ function bindEvents() {
       el("modeFullBtn").classList.toggle("active", state.mode === VIEW_MODES.FULL_MATCH);
       el("modeHeaderPill").textContent =
         state.mode === VIEW_MODES.KEY_MOMENTS ? "Key moments" : "Full match";
-      renderSystemPanel();
       renderCurrentBall();
+      renderHowScreen();
     });
   }
 
@@ -402,7 +409,6 @@ async function renderDecision(decision, isAtStart = false) {
     el("decisionTypeBadge").className = "badge badge-weights";
     el("weightsBadge").textContent = "No model call";
     el("decisionHeadline").textContent = `Start of over ${decision.over}: ${decision.bowler} opens (${decision.bowlerStyleLabel})`;
-    el("explanationText").textContent = "Opening spell — no bowling-change choice to explain yet.";
     el("whySection").classList.add("hidden");
     el("domainRulesBox").classList.add("hidden");
     el("breakItBtn").disabled = true;
@@ -616,7 +622,10 @@ function renderOverOutcome(summary) {
   `;
 }
 
-function buildHowPanelHtml() {
+function renderHowScreen() {
+  const stack = el("howCardsStack");
+  if (!stack) return;
+
   const fitted = Boolean(state.activeWeights?.fitted) && Number(state.activeWeights?.fittedOnBalls) > 0;
   const wLabel = fitted
     ? `fitted on ${Number(state.activeWeights.fittedOnDecisions).toLocaleString("en-US")} overs (${Number(state.activeWeights.fittedOnBalls).toLocaleString("en-US")} balls)`
@@ -633,17 +642,26 @@ function buildHowPanelHtml() {
     ? `Log-loss ${mb.testLogLoss.toFixed(5)} vs phase-only ${mb.baselineLogLoss.toFixed(5)} (${lift.relativeImprovementPct >= 0 ? "+" : ""}${lift.relativeImprovementPct.toFixed(2)}% relative) • Acc ${(mb.testAccuracy * 100).toFixed(1)}% vs always-pace ${(mb.alwaysPaceAccuracy * 100).toFixed(1)}%`
     : "Not fitted yet";
 
-  let ablationHtml = "";
+  let ablationCardsHtml = "";
   let ciEvidenceNote = "";
   if (mb?.ablation?.length) {
-    const abRows = mb.ablation
+    const cards = mb.ablation
       .map((r) => {
         const ciText =
           r.id === "phase_only"
             ? "Baseline"
             : `[${r.ci95Low >= 0 ? "+" : ""}${r.ci95Low.toFixed(4)}, ${r.ci95High >= 0 ? "+" : ""}${r.ci95High.toFixed(4)}]`;
-        const exclText = r.id === "phase_only" ? "—" : r.ciExcludesZero ? "Yes" : "No";
-        return `<tr><td>${r.label}</td><td>${r.testLogLoss.toFixed(5)}</td><td>${ciText}</td><td>${exclText}</td></tr>`;
+        const exclText = r.id === "phase_only" ? "n/a (baseline)" : r.ciExcludesZero ? "yes" : "no";
+        return `
+          <div class="ablation-mini" data-ablation-id="${r.id}">
+            <div class="ablation-mini-title">${r.label}</div>
+            <div class="ablation-mini-meta">
+              <span>Log-loss: <strong>${r.testLogLoss.toFixed(5)}</strong></span>
+              <span>95% CI: <strong>${ciText}</strong></span>
+              <span>CI excludes zero: <strong>${exclText}</strong></span>
+            </div>
+          </div>
+        `;
       })
       .join("");
     const nonZeroRows = mb.ablation
@@ -651,17 +669,15 @@ function buildHowPanelHtml() {
       .map((r) => r.label);
     const nonZeroLabel = nonZeroRows.length > 0 ? ` (${nonZeroRows.join(", ")})` : " (none)";
     ciEvidenceNote = `<p class="lift-note">Only factors whose CI excludes zero${nonZeroLabel} have measurable evidence; the others are shown because the fitted model weights them, not because held-out data proves they help.</p>`;
-    ablationHtml = `
-      <div class="data-table-wrap">
-        <table class="data-table">
-          <thead><tr><th>Ablation (n=${mb.testDecisions})</th><th>Log-loss</th><th>95% CI vs phase</th><th>CI excl. 0</th></tr></thead>
-          <tbody>${abRows}</tbody>
-        </table>
-      </div>
+    ablationCardsHtml = `
+      <article class="card">
+        <h2 class="how-card-title">Ablation results (n=${mb.testDecisions} overs)</h2>
+        <div class="ablation-cards">${cards}</div>
+      </article>
     `;
   }
 
-  let calHtml = "";
+  let calCardHtml = "";
   if (mb?.calibration?.length) {
     const calRows = mb.calibration
       .map((b) => {
@@ -672,45 +688,62 @@ function buildHowPanelHtml() {
       .join("");
     const omittedNote =
       mb.calibrationOmittedSmallBins > 0
-        ? `<div class="adv-hint">Calibration bins with &lt; ${mb.calibrationMinBinCount || 30} samples (${mb.calibrationOmittedSmallBins} bin) are hidden.</div>`
+        ? `<div class="adv-hint" style="margin-top:0.35rem;">Calibration bins with &lt; ${mb.calibrationMinBinCount || 30} samples (${mb.calibrationOmittedSmallBins} bin) are hidden.</div>`
         : "";
-    calHtml = `
-      <div class="data-table-wrap">
-        <table class="data-table">
-          <thead><tr><th>Pred P(spin)</th><th>N</th><th>Pred</th><th>Actual</th><th>&gt;5pp diff</th></tr></thead>
-          <tbody>${calRows}</tbody>
-        </table>
+    calCardHtml = `
+      <article class="card">
+        <h2 class="how-card-title">Calibration</h2>
+        <div class="data-table-wrap">
+          <table class="data-table">
+            <thead><tr><th>Pred P(spin)</th><th>N</th><th>Pred</th><th>Actual</th><th>&gt;5pp diff</th></tr></thead>
+            <tbody>${calRows}</tbody>
+          </table>
+        </div>
         ${omittedNote}
-      </div>
+      </article>
     `;
   }
 
-  return `
-    <div class="how-grid">
-      <div class="how-item"><span class="how-k">Viewing mode</span><span class="how-v">${modeLabel}</span></div>
-      <div class="how-item"><span class="how-k">Active weights</span><span class="how-v">${wLabel}</span></div>
-      <div class="how-item"><span class="how-k">Explanation source</span><span class="how-v how-explain-source">${state.lastExplanationSource}</span></div>
-      <div class="how-item"><span class="how-k">Tests passed</span><span class="how-v">${testText}</span></div>
-      <div class="how-item" style="grid-column: span 2;"><span class="how-k">Hold-out metric</span><span class="how-v">${metricLine}</span></div>
-    </div>
-    <div class="lift-note">${lift.headline}</div>
-    ${ciEvidenceNote}
-    ${ablationHtml}
-    ${calHtml}
-    <div class="how-notes">
-      <p><strong>Scope of the model:</strong> The model explains <strong>pace vs spin type, not the specific bowler</strong>. The full model is active because it carries the per-factor attribution coefficients.</p>
-      <p><strong>Code decides, LLM only phrases:</strong> Default paraphrase mode gently rewrites a pre-validated template. The validator checks causal hooks, banned phrases, word caps, and allow-lists.</p>
-      <p><strong>Provenance &amp; tags:</strong> Model weights are <em>from data</em> (<code>ritesh-ojha/IPL-DATASET</code>, MIT License, upstream origin unconfirmed). Venue (<em>how this ground has played for spin</em>) &amp; form demo chips use <em>fitted weights, scripted inputs</em>. Match events, field shuffles, and dew/wind/pitch conditions are <em>scripted for the demo</em>; dew/wind/pitch rules are <em>assumptions, not fitted</em>.</p>
-    </div>
-  `;
-}
+  stack.innerHTML = `
+    <article class="card">
+      <h2 class="how-card-title">Current state</h2>
+      <div class="how-grid">
+        <div class="how-item"><span class="how-k">Viewing mode</span><span class="how-v">${modeLabel}</span></div>
+        <div class="how-item"><span class="how-k">Active weights</span><span class="how-v">${wLabel}</span></div>
+        <div class="how-item"><span class="how-k">Explanation source</span><span class="how-v how-explain-source">${state.lastExplanationSource}</span></div>
+        <div class="how-item"><span class="how-k">Tests passed</span><span class="how-v">${testText}</span></div>
+      </div>
+    </article>
 
-function renderSystemPanel() {
-  const html = buildHowPanelHtml();
-  const mobileBody = el("howPanelBody");
-  const desktopBody = el("desktopHowBody");
-  if (mobileBody) mobileBody.innerHTML = html;
-  if (desktopBody) desktopBody.innerHTML = html;
+    <article class="card">
+      <h2 class="how-card-title">Hold-out metric</h2>
+      <div class="how-item">
+        <span class="how-k">2026 chronological split</span>
+        <span class="how-v">${metricLine}</span>
+      </div>
+      <p class="lift-note">${lift.headline}</p>
+      ${ciEvidenceNote}
+      <p class="how-notes" style="margin:0.3rem 0 0;">The full model is active because it carries the per-factor attribution coefficients.</p>
+    </article>
+
+    ${ablationCardsHtml}
+    ${calCardHtml}
+
+    <article class="card how-notes">
+      <h2 class="how-card-title" style="color:var(--text);">Scope and limits</h2>
+      <p><strong>Pace vs. spin type only:</strong> The model explains <strong>pace vs spin type, not the specific bowler</strong>.</p>
+      <p><strong>Inferences, not intentions:</strong> Factor shares measure centered linear contributions inside the model, not what the captain was thinking.</p>
+      <p><strong>Simulated &amp; scripted inputs:</strong> The match innings, field shuffles (<em>demo-scripted</em>), and dew/wind/pitch conditions are <em>scripted for the demo</em>. Venue (<em>how this ground has played for spin</em>) &amp; form demo chips use <em>fitted weights, scripted inputs</em>. Dew, wind, and pitch rules are <em>assumptions, not fitted</em>.</p>
+      <p><strong>Validator limits:</strong> Default paraphrase mode and the allow-list/causal-hook validator reduce invented causes, but cannot catch every subtle invented cause — which is why explanations are kept short.</p>
+      <p><strong>Tier 3 uncertainty:</strong> Counterfactual simulations report ranges and percentiles with <em>"One over is a small sample"</em>, never pass/fail verdicts.</p>
+    </article>
+
+    <article class="card how-notes">
+      <h2 class="how-card-title" style="color:var(--text);">Data credits &amp; attribution</h2>
+      <p>Dataset: <code>ritesh-ojha/IPL-DATASET</code> (MIT License, Copyright &copy; 2022 Ritesh Ojha). Upstream origin is not stated in its README and remains unconfirmed.</p>
+      <p>Built with AI assistance using Google Antigravity (Gemini).</p>
+    </article>
+  `;
 }
 
 init();
