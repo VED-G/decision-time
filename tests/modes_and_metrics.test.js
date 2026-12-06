@@ -7,7 +7,7 @@ import { fileURLToPath } from "node:url";
 import { buildMatchTimeline } from "../web/engine/match_state.js";
 import { scoreReasons } from "../web/engine/reasons.js";
 import { buildFacts } from "../web/engine/facts.js";
-import { validateExplanation } from "../web/engine/validator.js";
+import { validateExplanation, GENDERED_PRONOUN_REGEX } from "../web/engine/validator.js";
 import {
   VIEW_MODES,
   buildLandingPreview,
@@ -51,8 +51,11 @@ test("landing preview card reads from web/data/pregenerated.json and passes vali
 
   const d5 = timeline.keyMoments[0];
   const facts5 = buildFacts(d5, scoreReasons(d5, fitted, fallback, { level: "regular", language: "en" }), timeline.matchMeta);
-  const v = validateExplanation({ text: preview.text, reasons_used: expectedEntry.reasonsUsed }, facts5, { level: "regular" });
+  const v = validateExplanation({ text: preview.text, reasons_used: expectedEntry?.reasonsUsed }, facts5, {
+    level: "regular",
+  });
   assert.equal(v.ok, true);
+  assert.doesNotMatch(preview.text, GENDERED_PRONOUN_REGEX);
 });
 
 test("default viewing mode is Key moments, starts on Decision 1 at pre-over point, and strip matches card facts", () => {

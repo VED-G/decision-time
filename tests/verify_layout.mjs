@@ -110,11 +110,26 @@ async function run() {
       await page.goto(BASE_URL + "/", { waitUntil: "networkidle" });
       await page.waitForSelector("#landingScreen:not(.hidden)");
       const landingOnly = await page.evaluate(() => ({
+        title: document.title,
+        brand: document.querySelector(".brand-tag")?.textContent?.trim(),
+        appHeading: document.getElementById("appHeading")?.textContent?.trim(),
+        previewText: document.getElementById("previewText")?.textContent || "",
         landingVisible: !document.getElementById("landingScreen").classList.contains("hidden"),
         demoHidden: document.getElementById("demoScreen").classList.contains("hidden"),
         howHidden: document.getElementById("howScreen").classList.contains("hidden"),
       }));
-      assert.deepEqual(landingOnly, { landingVisible: true, demoHidden: true, howHidden: true });
+      assert.equal(landingOnly.title, "Decision Time");
+      assert.equal(landingOnly.brand, "Decision Time");
+      assert.equal(landingOnly.appHeading, "Decision Time");
+      assert.doesNotMatch(landingOnly.previewText, /\b(he|him|his|she|her|hers|himself|herself)\b/i);
+      assert.deepEqual(
+        {
+          landingVisible: landingOnly.landingVisible,
+          demoHidden: landingOnly.demoHidden,
+          howHidden: landingOnly.howHidden,
+        },
+        { landingVisible: true, demoHidden: true, howHidden: true }
+      );
 
       const landingCheck = await checkLayoutMetrics(page);
       assert.equal(landingCheck.noOverflow, true, `${vp.name} landing horizontal overflow`);

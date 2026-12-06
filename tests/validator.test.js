@@ -7,7 +7,8 @@ import { fileURLToPath } from "node:url";
 import { buildMatchTimeline } from "../web/engine/match_state.js";
 import { scoreReasons } from "../web/engine/reasons.js";
 import { buildFacts } from "../web/engine/facts.js";
-import { validateExplanation } from "../web/engine/validator.js";
+import { validateExplanation, GENDERED_PRONOUN_REGEX } from "../web/engine/validator.js";
+import { renderTemplate, renderFieldShuffleText } from "../web/engine/templates.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, "..");
@@ -54,7 +55,7 @@ test("validator rejects future over and future-event leakage", () => {
   assert.equal(v1.ok, false);
   assert.equal(v1.reason, "future_over:17");
 
-  const futurePhraseText = `${facts16.captain} likely picked ${facts16.bowler} and he ended up conceding very few runs.`;
+  const futurePhraseText = `${facts16.captain} likely picked ${facts16.bowler} and they ended up conceding very few runs.`;
   const v2 = validateExplanation(futurePhraseText, facts16);
   assert.equal(v2.ok, false);
   assert.equal(v2.reason, "future_leakage_phrase");
@@ -110,7 +111,7 @@ test("validator rejects jargon at Newbie and Regular levels", () => {
 });
 
 test("validator rejects causal clauses lacking an allowed reason hook", () => {
-  const unhooked = `${facts16.captain} likely picked ${facts16.bowler} in over ${facts16.over} because he looked sharp.`;
+  const unhooked = `${facts16.captain} likely picked ${facts16.bowler} in over ${facts16.over} because the bowler looked sharp.`;
   const v = validateExplanation(unhooked, facts16, { level: "regular" });
   assert.equal(v.ok, false);
   assert.equal(v.reason, "causal_clause_unhooked");
@@ -155,4 +156,70 @@ test("scoring-fast set_batter hooks pass causal validation when set_batter is al
   };
   assert.equal(validateExplanation(fastEn, factsWithSetBatter, { level: "newbie" }).ok, true);
   assert.equal(validateExplanation(fastHi, factsWithSetBatter, { level: "newbie" }).ok, true);
+});
+
+test("validator rejects English gendered pronouns (he, him, his, she, her)", () => {
+  const pronounCases = [
+    `${facts16.captain} likely brought ${facts16.bowler} because he wanted pace in the death overs.`,
+    `${facts16.captain} likely brought ${facts16.bowler} to challenge him in the death overs.`,
+    `His pace likely helps ${facts16.captain} in the death overs with ${facts16.bowler}.`,
+    `${facts16.captain} likely brought ${facts16.bowler} because she wanted pace in the death overs.`,
+    `Her recent form likely points to ${facts16.bowler} in the death overs.`,
+  ];
+
+  for (const text of pronounCases) {
+    const v = validateExplanation(text, facts16, { level: "nerd" });
+    assert.equal(v.ok, false, `Gendered pronoun was NOT rejected: ${text}`);
+    assert.match(v.reason, /^gendered_pronoun:/);
+  }
+});
+
+test("EVERY rendered template across all reasons, levels, languages, and shuffles contains zero gendered English pronouns", () => {
+  const reasonIds = ["phase", "matchup", "quota", "recent_boundaries", "set_batter", "venue", "form", "pitch"];
+  for (const rid of reasonIds) {
+    const triggers = rid === "set_batter" ? ["settled", "scoring_fast"] : ["settled"];
+    for (const trig of triggers) {
+      const f = {
+        ...facts16,
+        typicalChoiceOnly: false,
+        setBatterTrigger: trig,
+        strikerBalls: trig === "scoring_fast" ? 11 : 32,
+        strikerRuns: trig === "scoring_fast" ? 23 : 58,
+        topReasonId: rid,
+        topReasonPct: 55,
+        alternatives: rid === "phase" ? [] : [{ id: "phase", label: "stage", pct: 25 }],
+        allowedReasonIds: Array.from(new Set([rid, "phase", "dew", "pitch"])),
+        allowedNumbers: Array.from(new Set([...facts16.allowedNumbers, 55, 25, 5, 7.1, 139.2, 11, 23])),
+      };
+      for (const level of ["newbie", "regular", "nerd"]) {
+        for (const lang of ["en", "hinglish"]) {
+          const text = renderTemplate(f, level, lang);
+          assert.doesNotMatch(
+            text,
+            GENDERED_PRONOUN_REGEX,
+            `Gendered pronoun found in template ${rid} (${trig}) ${level}/${lang}: ${text}`
+          );
+        }
+      }
+    }
+  }
+
+  const typFacts = { ...facts16, typicalChoiceOnly: true, topReasonId: null, alternatives: [] };
+  for (const level of ["newbie", "regular", "nerd"]) {
+    for (const lang of ["en", "hinglish"]) {
+      const text = renderTemplate(typFacts, level, lang);
+      assert.doesNotMatch(
+        text,
+        GENDERED_PRONOUN_REGEX,
+        `Gendered pronoun found in typicalChoiceOnly ${level}/${lang}: ${text}`
+      );
+    }
+  }
+
+  for (const shuffle of timeline.decisions.filter((d) => d.decisionType === "field_shuffle")) {
+    for (const lang of ["en", "hinglish"]) {
+      const text = renderFieldShuffleText(shuffle, lang);
+      assert.doesNotMatch(text, GENDERED_PRONOUN_REGEX, `Gendered pronoun in shuffle ${shuffle.id}/${lang}: ${text}`);
+    }
+  }
 });

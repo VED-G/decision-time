@@ -335,3 +335,45 @@ test("malformed JSON body and throwing req.body getter return clean 400", async 
   assert.equal(r2.out.statusCode, 400);
   assert.equal(r2.out.body.error, "Invalid JSON body");
 });
+
+test("LLM output with English gendered pronouns is rejected and falls back to gender-neutral template", async () => {
+  let seenSystemPrompt = "";
+  const genderedReplies = [
+    `He likely brought on ${facts5.bowler} after ${facts5.prevOverRuns} runs in over ${facts5.prevOver}.`,
+    `${facts5.captain} probably brought ${facts5.bowler} to challenge him in over ${facts5.over}.`,
+    `His recent 5-match form likely points to ${facts5.bowler} in over ${facts5.over}.`,
+    `She probably picks ${facts5.bowler} in over ${facts5.over}.`,
+    `${facts5.captain} likely brings ${facts5.bowler} for her 5-match form in over ${facts5.over}.`,
+  ];
+
+  for (const badText of genderedReplies) {
+    const handler = createExplainHandler({
+      getEnv: () => ({ GROQ_API_KEY: "g-key", GROQ_MODEL: "g-model" }),
+      fetchImpl: async (_url, opts) => {
+        seenSystemPrompt = JSON.parse(opts.body).messages[0].content;
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            choices: [
+              {
+                message: {
+                  content: JSON.stringify({
+                    text: badText,
+                    reasons_used: [facts5.topReasonId],
+                  }),
+                },
+              },
+            ],
+          }),
+        };
+      },
+    });
+    const res = mockRes();
+    await handler(makeReq({ facts: facts5, level: "regular", language: "en" }), res);
+    assert.equal(res.out.statusCode, 200);
+    assert.equal(res.out.body.source, "template");
+    assert.equal(res.out.body.validationRejected, true);
+    assert.match(seenSystemPrompt, /Never use gendered pronouns\. Refer to people by name or role\./);
+  }
+});
