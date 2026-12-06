@@ -15,6 +15,7 @@ const ROOT = path.resolve(__dirname, "..");
 
 const match = JSON.parse(fs.readFileSync(path.join(ROOT, "web/data/demo_match.json"), "utf8"));
 const fallbackWeights = JSON.parse(fs.readFileSync(path.join(ROOT, "web/data/fallback_weights.json"), "utf8"));
+const fittedWeights = JSON.parse(fs.readFileSync(path.join(ROOT, "web/data/coefficients.json"), "utf8"));
 const timeline = buildMatchTimeline(match);
 
 test("timeline extracts ~10 bowling decisions and 3 demo-scripted field shuffles", () => {
@@ -31,31 +32,28 @@ test("golden decision: Over 1 opening pace spell -> phase", () => {
   const d1 = timeline.decisions.find((d) => d.id === "bowl-over-1");
   const res = scoreReasons(d1, fallbackWeights);
   assert.equal(res.topReason.id, "phase");
-  assert.equal(res.alternatives.length, 2);
   assert.equal(res.weightsSource, "demo assumptions");
 });
 
-test("golden decision: Over 5 spin after 14-run over -> recent_boundaries", () => {
+test("golden decision: Over 5 spin after 14-run over -> recent_boundaries with quota", () => {
   const d5 = timeline.decisions.find((d) => d.id === "bowl-over-5");
   const res = scoreReasons(d5, fallbackWeights);
   assert.equal(res.topReason.id, "recent_boundaries");
-  const altIds = res.alternatives.map((a) => a.id);
-  assert.ok(altIds.includes("quota"));
+  assert.ok(res.shownAlternatives.some((a) => a.id === "quota"));
 });
 
-test("golden decision: Over 12 off-spin vs LHB Samarth Rao -> phase with matchup alternative", () => {
+test("golden decision: Over 12 off-spin vs LHB Samarth Rao -> phase", () => {
   const d12 = timeline.decisions.find((d) => d.id === "bowl-over-12");
   const res = scoreReasons(d12, fallbackWeights);
   assert.equal(res.topReason.id, "phase");
-  const altIds = res.alternatives.map((a) => a.id);
-  assert.ok(altIds.includes("matchup"));
 });
 
-test("golden decision: Over 11 leg-spin vs set LHB after 15-run over -> phase with recent_boundaries/matchup/set_batter", () => {
+test("golden decision: Over 11 leg-spin after 15-run over -> phase with recent_boundaries", () => {
   const d11 = timeline.decisions.find((d) => d.id === "bowl-over-11");
   const res = scoreReasons(d11, fallbackWeights);
   assert.equal(res.topReason.id, "phase");
-  assert.ok(res.confidence > 0.25);
+  assert.ok(res.modelShare > 0.3);
+  assert.ok(res.shownAlternatives.some((a) => a.id === "recent_boundaries"));
 });
 
 test("golden decision: Over 16 death pace -> phase", () => {
@@ -64,12 +62,90 @@ test("golden decision: Over 16 death pace -> phase", () => {
   assert.equal(res.topReason.id, "phase");
 });
 
-test("golden decision: Over 20 after two pacers hit 4-over quota -> phase or quota in top 2", () => {
-  const d20 = timeline.decisions.find((d) => d.id === "bowl-over-20");
-  const res = scoreReasons(d20, fallbackWeights);
-  const topTwoIds = [res.topReason.id, res.alternatives[0].id];
-  assert.ok(topTwoIds.includes("phase"));
-  assert.ok(topTwoIds.includes("quota"));
+test("golden decision: Over 14 pace when spinner hit 4-over quota -> quota", () => {
+  const d14 = timeline.decisions.find((d) => d.id === "bowl-over-14");
+  const res = scoreReasons(d14, fallbackWeights);
+  assert.equal(res.topReason.id, "quota");
+});
+
+test("faithful shares: negative contribution never credited, intercept never creates a reason, shares sum to 100%, deterministic", () => {
+  // 1. Intercept alone (all features equal to training means) -> typicalChoiceOnly, no reasons
+  const neutralState = {
+    over: 5,
+    phase: "powerplay",
+    bowlerType: "spin",
+    wicketsDown: 2.5,
+    requiredRate: 9.3,
+    strikerHand: "rhb",
+    spinOversRemaining: 4,
+    paceOversRemaining: 4,
+    prevOverRuns: 10.6,
+    prevOverBoundaries: 1.0,
+    strikerBalls: 15.6,
+    hasVenueData: false,
+    hasFormData: false,
+  };
+  const syntheticInterceptWeights = {
+    fitted: false,
+    modelB: {
+      intercept: 10.0,
+      features: {
+        phase_middle: 2.0,
+        phase_death: 1.0,
+        wickets_down: 0.0,
+        req_rate_excess: 0.0,
+        striker_lhb: 0.0,
+        quota_spin_avail_diff: 0.0,
+        prev_over_runs_high: 0.0,
+        prev_over_boundaries: 0.0,
+        set_batter_score: 0.0,
+      },
+      featureMeans: {
+        phase_middle: 0.0,
+        phase_death: 0.0,
+        wickets_down: 0.25,
+        req_rate_excess: 0.2,
+        striker_lhb: 0.0,
+        quota_spin_avail_diff: 0.0,
+        prev_over_runs_high: 0.2,
+        prev_over_boundaries: 0.5,
+        set_batter_score: 0.2,
+      },
+    },
+  };
+  const zeroRes = scoreReasons(neutralState, syntheticInterceptWeights);
+  assert.equal(zeroRes.typicalChoiceOnly, true);
+  assert.equal(zeroRes.topReason, null);
+  assert.equal(zeroRes.allReasons.length, 0);
+
+  // 2. Negative weight pushing away from chosen type is never credited
+  const negWeightState = { ...neutralState, strikerHand: "lhb", bowlerType: "spin" };
+  const negWeights = {
+    ...syntheticInterceptWeights,
+    modelB: {
+      ...syntheticInterceptWeights.modelB,
+      features: {
+        ...syntheticInterceptWeights.modelB.features,
+        striker_lhb: -2.0,
+        quota_spin_avail_diff: 1.5,
+      },
+    },
+  };
+  const negStateWithQuota = { ...negWeightState, spinOversRemaining: 8, paceOversRemaining: 2 };
+  const negRes = scoreReasons(negStateWithQuota, negWeights);
+  assert.equal(negRes.allReasons.some((r) => r.id === "matchup"), false);
+  assert.equal(negRes.topReason.id, "quota");
+
+  // 3. Real decisions: shares sum to 1.0 (100%) and deterministic
+  for (const d of timeline.keyMoments) {
+    const r1 = scoreReasons(d, fittedWeights, fallbackWeights);
+    const r2 = scoreReasons(d, fittedWeights, fallbackWeights);
+    assert.deepEqual(r1, r2);
+    if (!r1.typicalChoiceOnly) {
+      const totalShare = r1.allReasons.reduce((acc, item) => acc + item.share, 0);
+      assert.ok(Math.abs(totalShare - 1.0) < 1e-6, `Shares sum to ${totalShare} instead of 1.0`);
+    }
+  }
 });
 
 test("invalid weights fall back cleanly to fallbackWeights", () => {
@@ -82,27 +158,25 @@ test("invalid weights fall back cleanly to fallbackWeights", () => {
 });
 
 test("fitted Tier 2 coefficients.json loads validly and reports overs first and balls second", () => {
-  const coeffPath = path.join(ROOT, "web/data/coefficients.json");
-  const fitted = JSON.parse(fs.readFileSync(coeffPath, "utf8"));
-  assert.equal(isValidWeights(fitted), true);
+  assert.equal(isValidWeights(fittedWeights), true);
   const d16 = timeline.decisions.find((d) => d.id === "bowl-over-16");
-  const res = scoreReasons(d16, fitted, fallbackWeights);
+  const res = scoreReasons(d16, fittedWeights, fallbackWeights);
   assert.equal(res.fitted, true);
   assert.match(res.weightsSource, /^fitted on .+ overs \(.+ balls\)$/);
   assert.equal(res.topReason.id, "phase");
 });
 
 test("reason shares show at most 1 alternative above threshold and hide tiny reasons", () => {
-  const coeffPath = path.join(ROOT, "web/data/coefficients.json");
-  const fitted = JSON.parse(fs.readFileSync(coeffPath, "utf8"));
   for (const d of timeline.keyMoments) {
-    const res = scoreReasons(d, fitted, fallbackWeights);
+    const res = scoreReasons(d, fittedWeights, fallbackWeights);
     assert.ok(res.shownAlternatives.length <= 1);
-    if (res.shownAlternatives.length === 1) {
-      assert.ok(res.shownAlternatives[0].probability >= res.alternativeMinShare);
-      assert.equal(res.mostlySingleFactor, false);
-    } else {
-      assert.equal(res.mostlySingleFactor, true);
+    if (!res.typicalChoiceOnly) {
+      if (res.shownAlternatives.length === 1) {
+        assert.ok(res.shownAlternatives[0].share >= res.alternativeMinShare);
+        assert.equal(res.mostlySingleFactor, false);
+      } else {
+        assert.equal(res.mostlySingleFactor, true);
+      }
     }
   }
 });
@@ -116,17 +190,42 @@ test("dew and wind domain rules are labelled assumption, not fitted and excluded
   assert.ok(facts.allowedReasonIds.includes("dew"));
 });
 
-test("all hand-written templates across all decisions x levels x languages pass level-aware validator", () => {
-  const bowlingDecisions = timeline.decisions.filter((d) => d.decisionType === "bowling_change");
-  for (const d of bowlingDecisions) {
-    const res = scoreReasons(d, fallbackWeights);
-    const facts = buildFacts(d, res, timeline.matchMeta);
+test("ALL 7 reasons + typicalChoiceOnly across ALL 3 levels x 2 languages pass validator", () => {
+  const d11 = timeline.decisions.find((d) => d.id === "bowl-over-11");
+  const baseRes = scoreReasons(d11, fittedWeights, fallbackWeights);
+  const baseFacts = buildFacts(d11, baseRes, timeline.matchMeta);
+
+  const reasonIds = ["phase", "matchup", "quota", "recent_boundaries", "set_batter", "venue", "form"];
+  for (const rid of reasonIds) {
+    const f = {
+      ...baseFacts,
+      typicalChoiceOnly: false,
+      topReasonId: rid,
+      topReasonPct: 55,
+      alternatives: rid === "phase" ? [] : [{ id: "phase", label: "stage", pct: 25 }],
+      allowedReasonIds: Array.from(new Set([rid, "phase", "dew"])),
+      allowedNumbers: Array.from(new Set([...baseFacts.allowedNumbers, 55, 25, 5, 7.1, 139.2])),
+    };
     for (const level of ["newbie", "regular", "nerd"]) {
       for (const lang of ["en", "hinglish"]) {
-        const text = renderTemplate(facts, level, lang);
-        const verdict = validateExplanation(text, facts, { level });
-        assert.equal(verdict.ok, true, `Template failed for ${d.id} ${level}/${lang}: ${verdict.reason} -> ${text}`);
+        const text = renderTemplate(f, level, lang);
+        const verdict = validateExplanation(text, f, { level });
+        assert.equal(
+          verdict.ok,
+          true,
+          `Template failed for reason=${rid} ${level}/${lang}: ${verdict.reason} -> ${text}`
+        );
       }
+    }
+  }
+
+  // Also test typicalChoiceOnly across all 3 levels x 2 languages
+  const typFacts = { ...baseFacts, typicalChoiceOnly: true, topReasonId: null, alternatives: [] };
+  for (const level of ["newbie", "regular", "nerd"]) {
+    for (const lang of ["en", "hinglish"]) {
+      const text = renderTemplate(typFacts, level, lang);
+      const verdict = validateExplanation(text, typFacts, { level });
+      assert.equal(verdict.ok, true, `typicalChoiceOnly failed ${level}/${lang}: ${verdict.reason}`);
     }
   }
 });

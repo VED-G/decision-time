@@ -41,7 +41,7 @@ function makeReq(body, ip = "127.0.0.1") {
   };
 }
 
-test("no API keys -> falls back cleanly to template", async () => {
+test("no API keys -> falls back cleanly to template with paraphrase default mode", async () => {
   const handler = createExplainHandler({
     getEnv: () => ({}),
     fetchImpl: async () => {
@@ -52,7 +52,45 @@ test("no API keys -> falls back cleanly to template", async () => {
   await handler(makeReq({ facts: facts5, level: "regular", language: "en" }), res);
   assert.equal(res.out.statusCode, 200);
   assert.equal(res.out.body.source, "template");
+  assert.equal(res.out.body.llmMode, "paraphrase");
   assert.equal(res.out.body.validated, true);
+});
+
+test("paraphrase mode sends baseline template; freeform flag sends raw facts mode", async () => {
+  const seenPrompts = [];
+  const handler = createExplainHandler({
+    getEnv: () => ({ GROQ_API_KEY: "g-key", GROQ_MODEL: "g-model" }),
+    fetchImpl: async (_url, opts) => {
+      const body = JSON.parse(opts.body);
+      seenPrompts.push(body.messages[0].content);
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          choices: [
+            {
+              message: {
+                content: JSON.stringify({
+                  text: `${facts5.captain} probably brought on ${facts5.bowler} after ${facts5.prevOverRuns} runs in over ${facts5.prevOver}.`,
+                  reasons_used: [facts5.topReasonId],
+                }),
+              },
+            },
+          ],
+        }),
+      };
+    },
+  });
+
+  const rPara = mockRes();
+  await handler(makeReq({ facts: facts5, level: "regular", language: "en" }), rPara);
+  assert.equal(rPara.out.body.llmMode, "paraphrase");
+  assert.match(seenPrompts[0], /SAFE PARAPHRASE MODE/);
+
+  const rFree = mockRes();
+  await handler(makeReq({ facts: facts5, level: "regular", language: "en", llmMode: "freeform" }), rFree);
+  assert.equal(rFree.out.body.llmMode, "freeform");
+  assert.doesNotMatch(seenPrompts[1], /SAFE PARAPHRASE MODE/);
 });
 
 test("templatesOnly flag skips providers even when keys exist", async () => {

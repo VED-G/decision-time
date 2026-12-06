@@ -20,31 +20,30 @@ const d16 = timeline.decisions.find((d) => d.id === "bowl-over-16");
 const reasonRes16 = scoreReasons(d16, fallbackWeights);
 const facts16 = buildFacts(d16, reasonRes16, timeline.matchMeta);
 
-test("validator accepts valid hedged explanation with rounded numbers and %", () => {
+test("validator accepts valid hedged explanation with rounded numbers, %, and cricket constants (first 6 overs)", () => {
   const pct = facts16.topReasonPct;
   const rrr1 = facts16.requiredRate.toFixed(1);
-  const text = `${facts16.captain} likely brought on ${facts16.bowler} in over ${facts16.over} because of the ${facts16.phase} phase (${pct}%) with the required rate at ${rrr1}.`;
-  const v = validateExplanation(text, facts16);
+  const text = `${facts16.captain} likely brought on ${facts16.bowler} in over ${facts16.over} because of the death overs (${pct}%) with RRR ${rrr1}, after the first 6 overs.`;
+  const v = validateExplanation(text, facts16, { level: "nerd" });
   assert.equal(v.ok, true, `Unexpected rejection: ${v.reason}`);
 });
 
-test("validator rejects injected fake numbers", () => {
-  const text = `${facts16.captain} likely brought on ${facts16.bowler} because their economy is 99 and strike rate is 88%.`;
+test("validator rejects wrong score / injected fake numbers", () => {
+  const text = `${facts16.captain} likely brought on ${facts16.bowler} with the score at 199/9 and economy 99.`;
   const v = validateExplanation(text, facts16);
   assert.equal(v.ok, false);
   assert.match(v.reason, /^unallowed_number:/);
 });
 
 test("validator rejects injected fake external player/team names", () => {
-  const text = `${facts16.captain} probably chose ${facts16.bowler} to counter Virat Kohli in over ${facts16.over}.`;
+  const text = `${facts16.captain} probably chose ${facts16.bowler} over Virat Kohli in over ${facts16.over}.`;
   const v = validateExplanation(text, facts16);
   assert.equal(v.ok, false);
   assert.match(v.reason, /^unallowed_entity:/);
 });
 
 test("validator rejects roster player not yet in match / not in current facts", () => {
-  // Karthik Pillai only enters in over 17 (future player relative to over 16)
-  const text = `${facts16.captain} likely picked ${facts16.bowler} to prepare for Karthik Pillai in over ${facts16.over}.`;
+  const text = `${facts16.captain} likely picked ${facts16.bowler} ahead of Karthik Pillai in over ${facts16.over}.`;
   const v = validateExplanation(text, facts16);
   assert.equal(v.ok, false);
 });
@@ -62,7 +61,7 @@ test("validator rejects future over and future-event leakage", () => {
 });
 
 test("validator rejects missing hedge words", () => {
-  const unhedged = `${facts16.captain} definitely chose ${facts16.bowler} in over ${facts16.over} solely because of the ${facts16.phase} phase.`;
+  const unhedged = `${facts16.captain} chose ${facts16.bowler} in over ${facts16.over} in the death overs.`;
   const v = validateExplanation(unhedged, facts16);
   assert.equal(v.ok, false);
   assert.equal(v.reason, "missing_hedge");
@@ -110,14 +109,25 @@ test("validator rejects jargon at Newbie and Regular levels", () => {
   assert.equal(vNerd.ok, true);
 });
 
-test("validator rejects English and Hinglish banned invented-cause phrases", () => {
-  const enBanned = `${facts16.captain} likely brought ${facts16.bowler} to manage pressure in over ${facts16.over}.`;
-  const vEn = validateExplanation(enBanned, facts16, { level: "regular" });
-  assert.equal(vEn.ok, false);
-  assert.match(vEn.reason, /^banned_cause_phrase:/);
+test("validator rejects causal clauses lacking an allowed reason hook", () => {
+  const unhooked = `${facts16.captain} likely picked ${facts16.bowler} in over ${facts16.over} because he looked sharp.`;
+  const v = validateExplanation(unhooked, facts16, { level: "regular" });
+  assert.equal(v.ok, false);
+  assert.equal(v.reason, "causal_clause_unhooked");
+});
 
-  const hiBanned = `Over ${facts16.over} mein ${facts16.captain} ne ${facts16.bowler} ko shayad pressure manage karne ke liye bulaya.`;
-  const vHi = validateExplanation(hiBanned, facts16, { level: "regular" });
-  assert.equal(vHi.ok, false);
-  assert.match(vHi.reason, /^banned_cause_phrase:/);
+test("adversarial invented-cause strings rejected across ALL levels (newbie, regular, nerd)", () => {
+  const attacks = [
+    `${facts16.captain} ne ${facts16.bowler} ko shayad pressure ko manage karne ke liye bulaya.`,
+    `${facts16.captain} likely brought ${facts16.bowler} to rattle the batters in over ${facts16.over}.`,
+    `${facts16.captain} probably picked ${facts16.bowler} to tie him down in over ${facts16.over}.`,
+    `Over ${facts16.over} mein ${facts16.captain} ne ${facts16.bowler} ko shayad captain ne surprise karne ke liye laaya.`,
+  ];
+
+  for (const level of ["newbie", "regular", "nerd"]) {
+    for (const attack of attacks) {
+      const v = validateExplanation(attack, facts16, { level });
+      assert.equal(v.ok, false, `Attack was NOT rejected at level=${level}: ${attack}`);
+    }
+  }
 });
