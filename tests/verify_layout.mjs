@@ -360,12 +360,33 @@ async function run() {
     );
     assert.ok(interceptedExplainCalls >= 1, "Expected blocked /api/explain fallback to trigger");
 
-    // "Try to break it" works with network blocked
+    // "Try to break it" works with network blocked (localized Hinglish verdict lines)
     await fallbackPage.click("#breakItBtn");
     await fallbackPage.waitForSelector("#breakItResult:not(.hidden)");
     const breakText = await fallbackPage.textContent("#breakItResult");
     assert.match(breakText, /REJECTED/);
-    assert.match(breakText, /Safe template shown instead:/);
+    assert.match(breakText, /Iski jagah dikhaya gaya safe template:/);
+
+    // Step through remaining balls of the current over to verify Hinglish "Did it work?" card renders cleanly without overflow/ordinals
+    for (let b = 0; b < 7; b++) {
+      const outcomeVisible = await fallbackPage.evaluate(
+        () => !document.getElementById("overOutcomeCard")?.classList.contains("hidden")
+      );
+      if (outcomeVisible) break;
+      await fallbackPage.click("#nextBallBtn");
+    }
+    await fallbackPage.waitForSelector("#overOutcomeCard:not(.hidden)");
+    const hiOutcome = await fallbackPage.evaluate(() => ({
+      badge: document.getElementById("outcomeBadge")?.textContent,
+      sample: document.getElementById("outcomeSampleBadge")?.textContent,
+      text: document.getElementById("overOutcomeCard")?.textContent || "",
+      overflow: document.documentElement.scrollWidth > document.documentElement.clientWidth,
+    }));
+    assert.equal(hiOutcome.badge, "Kya yeh kaam aaya?");
+    assert.equal(hiOutcome.sample, "Ek over chhota sample hai");
+    assert.doesNotMatch(hiOutcome.text, /\b\d+(?:st|nd|rd|th)\b/i);
+    assert.equal(hiOutcome.overflow, false, "Hinglish outcome card caused horizontal overflow");
+    await fallbackPage.screenshot({ path: path.join(SHOT_DIR, "hinglish_outcome_390x844.png") });
 
     // "Templates only" forces template source even on pre-generated Decision 1
     await fallbackPage.click("#settingsBtn");

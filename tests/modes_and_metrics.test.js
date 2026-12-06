@@ -5,15 +5,18 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { buildMatchTimeline } from "../web/engine/match_state.js";
-import { scoreReasons } from "../web/engine/reasons.js";
+import { scoreReasons, evaluateDomainRules } from "../web/engine/reasons.js";
 import { buildFacts } from "../web/engine/facts.js";
 import { validateExplanation, GENDERED_PRONOUN_REGEX } from "../web/engine/validator.js";
-import { renderFieldShuffleText } from "../web/engine/templates.js";
+import { renderFieldShuffleText, renderTemplate } from "../web/engine/templates.js";
+import { evaluateOverDecision, renderOutcomeCardView } from "../web/engine/sim.js";
+import { getReasonLabel } from "../web/engine/config.js";
 import {
   VIEW_MODES,
   buildLandingPreview,
   createInitialViewState,
   findActiveDecision,
+  getDemoCardStrings,
   getDisplaySnapshot,
   getHonestMetricSummary,
   getNextDecisionBallIndex,
@@ -152,5 +155,81 @@ test("every scripted field-shuffle text is hedged in both English and Hinglish",
     const hiText = renderFieldShuffleText(sh, "hinglish");
     assert.match(enText, /\b(likely|probably)\b/i, `Missing English hedge in shuffle ${sh.id}: ${enText}`);
     assert.match(hiText, /\b(shayad|lagta hai|ho sakta)\b/i, `Missing Hinglish hedge in shuffle ${sh.id}: ${hiText}`);
+  }
+});
+
+test("language=hinglish cards omit Step-1 English-only UI phrases while preserving intentional technical tags", () => {
+  const disallowedEnglishUiPhrases = [
+    "How much this factor mattered",
+    "Other possible factor",
+    "Mostly this one factor",
+    "This is not the chance the captain thought this",
+    "A typical choice here",
+    "No factor strongly",
+    "brings on",
+    "Opening spell — no bowling-change",
+    "Injects a fake stat",
+    "Simulated rogue LLM output",
+    "Validator verdict",
+    "Safe template shown instead",
+    "A dry, slowing pitch is assumed",
+    "Heavy dew makes spin harder to grip",
+    "Heavy dew usually makes spin harder",
+    "Breezy conditions can offer",
+    "Did it work?",
+    "One over is a small sample",
+    "End of Over",
+    "conceded",
+    "simulated overs",
+    "Actual over",
+  ];
+
+  const ui = getDemoCardStrings("hinglish");
+  const over5 = timeline.overSummaries.find((o) => o.over === 5);
+  const sim5 = evaluateOverDecision(over5, fitted, 2026 + over5.over);
+
+  for (const level of ["newbie", "regular", "nerd"]) {
+    for (const d of timeline.keyMoments) {
+      const rr = scoreReasons(d, fitted, fallback, { level, language: "hinglish" });
+      const facts = buildFacts(d, rr, timeline.matchMeta);
+      const rules = evaluateDomainRules(d, "hinglish");
+      for (const r of rules) {
+        assert.equal(r.sourceTag, "assumption, not fitted");
+      }
+      const outcome = renderOutcomeCardView(over5, sim5, level, "hinglish");
+      const allPieces = [
+        ui.decisionCounter(d.keyMomentIndex, d.keyMomentTotal),
+        ui.decisionHeadline(true, d.over, timeline.matchMeta.captain, d.bowler, d.bowlerStyleLabel),
+        ui.openingSpellHeadline(1, "Rohan Deshmukh", "right-arm fast"),
+        ui.openingSpellBody,
+        ui.whyTitle,
+        ui.notIntentionNote,
+        ui.altHeading,
+        ui.mostlySingleNote,
+        ui.typicalChoiceLabel,
+        ui.typicalChoiceSub,
+        ui.breakItHint,
+        ui.breakItPoisonLabel,
+        ui.breakItVerdictLabel,
+        ui.breakItSafeLabel,
+        rr.topReason ? getReasonLabel(rr.topReason.id, level, "hinglish", { setBatterTrigger: facts.setBatterTrigger }) : ui.typicalChoiceLabel,
+        renderTemplate(facts, level, "hinglish"),
+        ...rules.map((r) => `${r.label}: ${r.text}`),
+        outcome.badge,
+        outcome.smallSampleNote,
+        outcome.headline,
+        outcome.body,
+        ...outcome.tiles.flatMap((t) => [t.label, t.value]),
+      ].join("\n");
+
+      for (const phrase of disallowedEnglishUiPhrases) {
+        assert.equal(
+          allPieces.includes(phrase),
+          false,
+          `Found English-only UI phrase '${phrase}' in Hinglish card output (${level}, ${d.id})`
+        );
+      }
+      assert.doesNotMatch(allPieces, /\bDecision \d+ of \d+\b/);
+    }
   }
 });
