@@ -67,7 +67,7 @@ function buildPrompts(facts, level, language) {
     topReasonPct: facts.topReasonPct,
     choiceProbPct: facts.choiceProbPct,
     alternatives: facts.alternatives,
-    allowedReasonIds,
+    allowedReasonIds: allowedIds,
     domainRules: (facts.domainRules || []).map((r) => ({ id: r.id, text: r.text })),
     weightsSource: facts.weightsSource,
   };

@@ -76,13 +76,13 @@ function enTemplate(facts, level) {
   // nerd
   const altBit = alt ? ` Secondary factor: ${alt.label.toLowerCase()} (${alt.pct}%).` : "";
   const lines = {
-    matchup: `Model inference attributes ${topReasonPct}% of this ${bowlerType} call (${bowler}, ${bowlerStyleLabel}) to the ${strikerHand} matchup against ${striker} in over ${over}.${altBit}`,
-    phase: `Stage of the innings (${phase}, over ${over}) accounts for ${topReasonPct}% of the model score for ${bowlerType} (${choiceProbPct}% ${bowlerType} probability) with ${bowler}.${altBit}`,
+    matchup: `Model inference likely attributes ${topReasonPct}% of this ${bowlerType} call (${bowler}, ${bowlerStyleLabel}) to the ${strikerHand} matchup against ${striker} in over ${over}.${altBit}`,
+    phase: `Stage of the innings (${phase}, over ${over}) likely accounts for ${topReasonPct}% of the model score for ${bowlerType} (${choiceProbPct}% ${bowlerType} probability) with ${bowler}.${altBit}`,
     quota: `Bowler 4-over quota availability (${topReasonPct}%) likely drives ${bowler}'s recall at ${bowlerOversAlreadyBowled}/4 overs, defending ${runsRequired} off ${ballsRemaining} balls (RRR ${rrrText}).${altBit}`,
-    recent_boundaries: `Over ${prevOver} leaked ${prevOverRuns} runs (${prevOverBoundaries} boundaries); recent boundaries carry ${topReasonPct}% weight in switching to ${bowler}.${altBit}`,
+    recent_boundaries: `Over ${prevOver} leaked ${prevOverRuns} runs (${prevOverBoundaries} boundaries); recent boundaries likely carry ${topReasonPct}% weight in switching to ${bowler}.${altBit}`,
     set_batter: `Settled batter state (${striker} ${strikerRuns} off ${strikerBalls}, RRR ${rrrText}) likely drives ${bowler}'s entry (${topReasonPct}% factor share).${altBit}`,
-    venue: `Ground spin tendency carries ${topReasonPct}% factor share behind ${bowler}'s selection in over ${over}.${altBit}`,
-    form: `Pre-match 5-match rolling form carries ${topReasonPct}% factor share for bringing ${bowler} on against ${striker}.${altBit}`,
+    venue: `Ground spin tendency likely carries ${topReasonPct}% factor share behind ${bowler}'s selection in over ${over}.${altBit}`,
+    form: `Pre-match 5-match rolling form likely carries ${topReasonPct}% factor share for bringing ${bowler} on against ${striker}.${altBit}`,
   };
   return lines[topReasonId] || lines.phase;
 }
@@ -145,13 +145,13 @@ function hinglishTemplate(facts, level) {
   // nerd
   const altBit = alt ? ` Doosra factor: ${alt.label.toLowerCase()} (${alt.pct}%).` : "";
   const lines = {
-    matchup: `Model inference mein ${striker} (${strikerHand}) vs ${bowler} (${bowlerStyleLabel}) ka factor share ${topReasonPct}% hai (over ${over}).${altBit}`,
+    matchup: `Model inference mein ${striker} (${strikerHand}) vs ${bowler} (${bowlerStyleLabel}) ka factor share shayad ${topReasonPct}% hai (over ${over}).${altBit}`,
     phase: `Innings stage (${phase}, over ${over}) ka factor share ${topReasonPct}% lagta hai (${choiceProbPct}% ${bowlerType} probability, bowler ${bowler}).${altBit}`,
     quota: `4-over quota (${bowler} ${bowlerOversAlreadyBowled}/4) shayad primary driver hai (${topReasonPct}%), jabki ${runsRequired} runs ${ballsRemaining} balls mein chahiye (RRR ${rrrText}).${altBit}`,
-    recent_boundaries: `Over ${prevOver} ke ${prevOverRuns} runs (${prevOverBoundaries} boundaries) ke baad recent boundaries ka share ${topReasonPct}% hai (${bowler}).${altBit}`,
+    recent_boundaries: `Over ${prevOver} ke ${prevOverRuns} runs (${prevOverBoundaries} boundaries) ke baad recent boundaries ka share shayad ${topReasonPct}% hai (${bowler}).${altBit}`,
     set_batter: `Settled batter (${striker} ${strikerRuns}/${strikerBalls}, RRR ${rrrText}) likely ${bowler} ke change ko drive kar raha hai (${topReasonPct}%).${altBit}`,
-    venue: `Ground spin tendency ka factor share ${topReasonPct}% hai is over ${over} ke change mein.${altBit}`,
-    form: `Pichle 5 matches ki rolling form ka factor share ${topReasonPct}% hai ${bowler} ke selection mein.${altBit}`,
+    venue: `Ground spin tendency ka factor share shayad ${topReasonPct}% hai is over ${over} ke change mein.${altBit}`,
+    form: `Pichle 5 matches ki rolling form ka factor share shayad ${topReasonPct}% hai ${bowler} ke selection mein.${altBit}`,
   };
   return lines[topReasonId] || lines.phase;
 }

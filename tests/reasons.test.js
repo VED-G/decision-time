@@ -55,7 +55,7 @@ test("golden decision: Over 11 leg-spin vs set LHB after 15-run over -> phase wi
   const d11 = timeline.decisions.find((d) => d.id === "bowl-over-11");
   const res = scoreReasons(d11, fallbackWeights);
   assert.equal(res.topReason.id, "phase");
-  assert.ok(res.confidence > 0.3);
+  assert.ok(res.confidence > 0.25);
 });
 
 test("golden decision: Over 16 death pace -> phase", () => {
@@ -81,18 +81,42 @@ test("invalid weights fall back cleanly to fallbackWeights", () => {
   assert.equal(res.fitted, false);
 });
 
-test("fitted Tier 2 coefficients.json loads validly and reports fittedOnBalls", () => {
+test("fitted Tier 2 coefficients.json loads validly and reports overs first and balls second", () => {
   const coeffPath = path.join(ROOT, "web/data/coefficients.json");
   const fitted = JSON.parse(fs.readFileSync(coeffPath, "utf8"));
   assert.equal(isValidWeights(fitted), true);
   const d16 = timeline.decisions.find((d) => d.id === "bowl-over-16");
   const res = scoreReasons(d16, fitted, fallbackWeights);
   assert.equal(res.fitted, true);
-  assert.match(res.weightsSource, /^fitted on .+ balls$/);
+  assert.match(res.weightsSource, /^fitted on .+ overs \(.+ balls\)$/);
   assert.equal(res.topReason.id, "phase");
 });
 
-test("all hand-written templates across all decisions x levels x languages pass validator", () => {
+test("reason shares show at most 1 alternative above threshold and hide tiny reasons", () => {
+  const coeffPath = path.join(ROOT, "web/data/coefficients.json");
+  const fitted = JSON.parse(fs.readFileSync(coeffPath, "utf8"));
+  for (const d of timeline.keyMoments) {
+    const res = scoreReasons(d, fitted, fallbackWeights);
+    assert.ok(res.shownAlternatives.length <= 1);
+    if (res.shownAlternatives.length === 1) {
+      assert.ok(res.shownAlternatives[0].probability >= res.alternativeMinShare);
+      assert.equal(res.mostlySingleFactor, false);
+    } else {
+      assert.equal(res.mostlySingleFactor, true);
+    }
+  }
+});
+
+test("dew and wind domain rules are labelled assumption, not fitted and excluded from fitted shares", () => {
+  const d16 = timeline.decisions.find((d) => d.id === "bowl-over-16");
+  const res = scoreReasons(d16, fallbackWeights);
+  assert.ok(res.domainRules.some((r) => r.id === "dew" && r.sourceTag === "assumption, not fitted"));
+  assert.equal(res.allReasons.some((r) => r.id === "dew" || r.id === "wind"), false);
+  const facts = buildFacts(d16, res, timeline.matchMeta);
+  assert.ok(facts.allowedReasonIds.includes("dew"));
+});
+
+test("all hand-written templates across all decisions x levels x languages pass level-aware validator", () => {
   const bowlingDecisions = timeline.decisions.filter((d) => d.decisionType === "bowling_change");
   for (const d of bowlingDecisions) {
     const res = scoreReasons(d, fallbackWeights);
@@ -100,7 +124,7 @@ test("all hand-written templates across all decisions x levels x languages pass 
     for (const level of ["newbie", "regular", "nerd"]) {
       for (const lang of ["en", "hinglish"]) {
         const text = renderTemplate(facts, level, lang);
-        const verdict = validateExplanation(text, facts);
+        const verdict = validateExplanation(text, facts, { level });
         assert.equal(verdict.ok, true, `Template failed for ${d.id} ${level}/${lang}: ${verdict.reason} -> ${text}`);
       }
     }

@@ -95,7 +95,10 @@ test("Groq failure falls back to Gemini, and Groq+Gemini failures fall back to t
               content: {
                 parts: [
                   {
-                    text: `${facts5.captain} likely brought on ${facts5.bowler} in over ${facts5.over} after ${facts5.prevOverRuns} runs in over ${facts5.prevOver}.`,
+                    text: JSON.stringify({
+                      text: `${facts5.captain} likely brought on ${facts5.bowler} in over ${facts5.over} after ${facts5.prevOverRuns} runs in over ${facts5.prevOver}.`,
+                      reasons_used: [facts5.topReasonId],
+                    }),
                   },
                 ],
               },
@@ -110,7 +113,6 @@ test("Groq failure falls back to Gemini, and Groq+Gemini failures fall back to t
   assert.equal(res1.out.statusCode, 200);
   assert.equal(res1.out.body.source, "gemini");
 
-  // Both providers time out / error -> template
   const handlerBothFail = createExplainHandler({
     getEnv: () => ({
       GROQ_API_KEY: "g-key",
@@ -128,12 +130,9 @@ test("Groq failure falls back to Gemini, and Groq+Gemini failures fall back to t
   assert.equal(res2.out.body.source, "template");
 });
 
-test("Groq fake-number reply is rejected by validator and replaced by template", async () => {
-  const handler = createExplainHandler({
-    getEnv: () => ({
-      GROQ_API_KEY: "g-key",
-      GROQ_MODEL: "g-model",
-    }),
+test("Groq fake-number or unallowed reasons_used or Hinglish pressure-manage reply falls back to template", async () => {
+  const handlerFakeNum = createExplainHandler({
+    getEnv: () => ({ GROQ_API_KEY: "g-key", GROQ_MODEL: "g-model" }),
     fetchImpl: async () => ({
       ok: true,
       status: 200,
@@ -141,7 +140,10 @@ test("Groq fake-number reply is rejected by validator and replaced by template",
         choices: [
           {
             message: {
-              content: `${facts5.captain} likely chose ${facts5.bowler} with a 99% chance of a wicket.`,
+              content: JSON.stringify({
+                text: `${facts5.captain} likely chose ${facts5.bowler} with a 99% chance of a wicket.`,
+                reasons_used: [facts5.topReasonId],
+              }),
             },
           },
         ],
@@ -149,10 +151,34 @@ test("Groq fake-number reply is rejected by validator and replaced by template",
     }),
   });
   const res = mockRes();
-  await handler(makeReq({ facts: facts5, level: "regular", language: "en" }), res);
+  await handlerFakeNum(makeReq({ facts: facts5, level: "regular", language: "en" }), res);
   assert.equal(res.out.statusCode, 200);
   assert.equal(res.out.body.source, "template");
   assert.equal(res.out.body.validationRejected, true);
+
+  const handlerHinglishInvent = createExplainHandler({
+    getEnv: () => ({ GROQ_API_KEY: "g-key", GROQ_MODEL: "g-model" }),
+    fetchImpl: async () => ({
+      ok: true,
+      status: 200,
+      json: async () => ({
+        choices: [
+          {
+            message: {
+              content: JSON.stringify({
+                text: `${facts5.captain} ne ${facts5.bowler} ko shayad pressure manage karne ke liye bulaya.`,
+                reasons_used: [facts5.topReasonId],
+              }),
+            },
+          },
+        ],
+      }),
+    }),
+  });
+  const res2 = mockRes();
+  await handlerHinglishInvent(makeReq({ facts: facts5, level: "regular", language: "hinglish" }), res2);
+  assert.equal(res2.out.body.source, "template");
+  assert.equal(res2.out.body.validationRejected, true);
 });
 
 test("cache avoids duplicate provider calls for same decisionId + level + language", async () => {
@@ -171,7 +197,10 @@ test("cache avoids duplicate provider calls for same decisionId + level + langua
           choices: [
             {
               message: {
-                content: `${facts5.captain} probably brought on ${facts5.bowler} in over ${facts5.over}.`,
+                content: JSON.stringify({
+                  text: `${facts5.captain} probably brought on ${facts5.bowler} in over ${facts5.over}.`,
+                  reasons_used: [facts5.topReasonId],
+                }),
               },
             },
           ],
@@ -188,10 +217,21 @@ test("cache avoids duplicate provider calls for same decisionId + level + langua
   assert.equal(r2.out.body.source, "groq");
 });
 
-test("oversized payload returns 413", async () => {
-  const handler = createExplainHandler({ getEnv: () => ({}) });
-  const res = mockRes();
-  const huge = "x".repeat(20 * 1024);
-  await handler(makeReq({ facts: facts5, pad: huge }), res);
-  assert.equal(res.out.statusCode, 413);
+test("opening_spell never triggers LLM and oversized payload returns 413", async () => {
+  let called = false;
+  const handler = createExplainHandler({
+    getEnv: () => ({ GROQ_API_KEY: "g-key", GROQ_MODEL: "g-model" }),
+    fetchImpl: async () => {
+      called = true;
+      return { ok: true, status: 200, json: async () => ({}) };
+    },
+  });
+  const resOpen = mockRes();
+  await handler(makeReq({ facts: { ...facts5, decisionType: "opening_spell" } }), resOpen);
+  assert.equal(resOpen.out.statusCode, 400);
+  assert.equal(called, false);
+
+  const resHuge = mockRes();
+  await handler(makeReq({ facts: facts5, pad: "x".repeat(20 * 1024) }), resHuge);
+  assert.equal(resHuge.out.statusCode, 413);
 });

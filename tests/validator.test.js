@@ -69,7 +69,55 @@ test("validator rejects missing hedge words", () => {
 });
 
 test("validator accepts Hinglish hedging words", () => {
-  const hinglish = `Over ${facts16.over} mein ${facts16.captain} ne ${facts16.bowler} ko shayad ${facts16.phase} phase ke liye bulaya hai.`;
-  const v = validateExplanation(hinglish, facts16);
+  const hinglish = `Over ${facts16.over} mein ${facts16.captain} ne ${facts16.bowler} ko shayad bulaya hai.`;
+  const v = validateExplanation(hinglish, facts16, { level: "newbie" });
   assert.equal(v.ok, true, `Unexpected rejection: ${v.reason}`);
+});
+
+test("validator rejects reasons_used outside allowedReasonIds or missing reasons_used", () => {
+  const validText = `${facts16.captain} likely picked ${facts16.bowler} in over ${facts16.over}.`;
+  const vMissing = validateExplanation(validText, facts16, { level: "regular", requireReasonsUsed: true });
+  assert.equal(vMissing.ok, false);
+  assert.equal(vMissing.reason, "missing_reasons_used");
+
+  const vBadId = validateExplanation(
+    JSON.stringify({ text: validText, reasons_used: ["invented_reason"] }),
+    facts16,
+    { level: "regular", requireReasonsUsed: true }
+  );
+  assert.equal(vBadId.ok, false);
+  assert.equal(vBadId.reason, "unallowed_reason_id:invented_reason");
+});
+
+test("validator rejects text over level word cap", () => {
+  const longText = `${facts16.captain} likely brought ${facts16.bowler} back for over ${facts16.over} ` +
+    "because the bowling team needs tight lines and disciplined lengths across every ball in this chase right now to keep runs down and defend the target well.";
+  const v = validateExplanation(longText, facts16, { level: "newbie" });
+  assert.equal(v.ok, false);
+  assert.match(v.reason, /^word_cap_exceeded:/);
+});
+
+test("validator rejects jargon at Newbie and Regular levels", () => {
+  const jargonText = `${facts16.captain} likely brought ${facts16.bowler} in over ${facts16.over} due to this phase and quota.`;
+  const vNewbie = validateExplanation(jargonText, facts16, { level: "newbie" });
+  const vReg = validateExplanation(jargonText, facts16, { level: "regular" });
+  assert.equal(vNewbie.ok, false);
+  assert.match(vNewbie.reason, /^jargon_at_level:/);
+  assert.equal(vReg.ok, false);
+  assert.match(vReg.reason, /^jargon_at_level:/);
+
+  const vNerd = validateExplanation(jargonText, facts16, { level: "nerd" });
+  assert.equal(vNerd.ok, true);
+});
+
+test("validator rejects English and Hinglish banned invented-cause phrases", () => {
+  const enBanned = `${facts16.captain} likely brought ${facts16.bowler} to manage pressure in over ${facts16.over}.`;
+  const vEn = validateExplanation(enBanned, facts16, { level: "regular" });
+  assert.equal(vEn.ok, false);
+  assert.match(vEn.reason, /^banned_cause_phrase:/);
+
+  const hiBanned = `Over ${facts16.over} mein ${facts16.captain} ne ${facts16.bowler} ko shayad pressure manage karne ke liye bulaya.`;
+  const vHi = validateExplanation(hiBanned, facts16, { level: "regular" });
+  assert.equal(vHi.ok, false);
+  assert.match(vHi.reason, /^banned_cause_phrase:/);
 });
