@@ -81,6 +81,17 @@ test("invalid weights fall back cleanly to fallbackWeights", () => {
   assert.equal(res.fitted, false);
 });
 
+test("fitted Tier 2 coefficients.json loads validly and reports fittedOnBalls", () => {
+  const coeffPath = path.join(ROOT, "web/data/coefficients.json");
+  const fitted = JSON.parse(fs.readFileSync(coeffPath, "utf8"));
+  assert.equal(isValidWeights(fitted), true);
+  const d16 = timeline.decisions.find((d) => d.id === "bowl-over-16");
+  const res = scoreReasons(d16, fitted, fallbackWeights);
+  assert.equal(res.fitted, true);
+  assert.match(res.weightsSource, /^fitted on .+ balls$/);
+  assert.equal(res.topReason.id, "phase");
+});
+
 test("all hand-written templates across all decisions x levels x languages pass validator", () => {
   const bowlingDecisions = timeline.decisions.filter((d) => d.decisionType === "bowling_change");
   for (const d of bowlingDecisions) {

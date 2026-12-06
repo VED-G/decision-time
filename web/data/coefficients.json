@@ -1,0 +1,212 @@
+{
+  "schemaVersion": 1,
+  "weightsSource": "fitted on 27,481 train balls (2024-2025)",
+  "fitted": true,
+  "fittedOnBalls": 27481,
+  "fittedOnDecisions": 4420,
+  "seed": 2026,
+  "modelB": {
+    "description": "Logistic regression predicting P(spin) vs P(pace) at over start, fitted on 2024-2025 IPL-DATASET overs.",
+    "intercept": -1.726406,
+    "temperature": 1.0,
+    "features": {
+      "phase_middle": 2.28903,
+      "phase_death": 0.575611,
+      "wickets_down": -0.334496,
+      "req_rate_excess": -0.168164,
+      "striker_lhb": -0.24701,
+      "quota_spin_avail_diff": 0.182371,
+      "prev_over_runs_high": -0.032495,
+      "prev_over_boundaries": 0.090222,
+      "set_batter_score": -0.357901
+    },
+    "reasonFeatureGroups": {
+      "phase": [
+        "phase_middle",
+        "phase_death"
+      ],
+      "matchup": [
+        "striker_lhb"
+      ],
+      "quota": [
+        "quota_spin_avail_diff"
+      ],
+      "recent_boundaries": [
+        "prev_over_runs_high",
+        "prev_over_boundaries"
+      ],
+      "set_batter": [
+        "set_batter_score",
+        "wickets_down"
+      ]
+    }
+  },
+  "modelA": {
+    "description": "Empirical ball-outcome probabilities smoothed toward phase baseline (alpha=50), fitted on 2024-2025 balls.",
+    "outcomes": [
+      "dot",
+      "1",
+      "2",
+      "3",
+      "4",
+      "6",
+      "wicket",
+      "extra"
+    ],
+    "smoothingAlpha": 50.0,
+    "phaseBaseline": {
+      "powerplay": {
+        "dot": 0.35381,
+        "1": 0.263606,
+        "2": 0.043828,
+        "3": 0.002026,
+        "4": 0.175139,
+        "6": 0.063282,
+        "wicket": 0.040586,
+        "extra": 0.057723
+      },
+      "middle": {
+        "dot": 0.236689,
+        "1": 0.44305,
+        "2": 0.062291,
+        "3": 0.001475,
+        "4": 0.100391,
+        "6": 0.064682,
+        "wicket": 0.043161,
+        "extra": 0.048262
+      },
+      "death": {
+        "dot": 0.184994,
+        "1": 0.353906,
+        "2": 0.074552,
+        "3": 0.001664,
+        "4": 0.122564,
+        "6": 0.101648,
+        "wicket": 0.078197,
+        "extra": 0.082475
+      }
+    },
+    "cells": {
+      "powerplay|pace|rhb": {
+        "dot": 0.365752,
+        "1": 0.255492,
+        "2": 0.045659,
+        "3": 0.002915,
+        "4": 0.173956,
+        "6": 0.059894,
+        "wicket": 0.040282,
+        "extra": 0.056049
+      },
+      "powerplay|pace|lhb": {
+        "dot": 0.354683,
+        "1": 0.233723,
+        "2": 0.043297,
+        "3": 0.001354,
+        "4": 0.188369,
+        "6": 0.06243,
+        "wicket": 0.042914,
+        "extra": 0.07323
+      },
+      "powerplay|spin|rhb": {
+        "dot": 0.323224,
+        "1": 0.367616,
+        "2": 0.035513,
+        "3": 0.000123,
+        "4": 0.154206,
+        "6": 0.061027,
+        "wicket": 0.035315,
+        "extra": 0.022976
+      },
+      "powerplay|spin|lhb": {
+        "dot": 0.291544,
+        "1": 0.350165,
+        "2": 0.043604,
+        "3": 0.000208,
+        "4": 0.139418,
+        "6": 0.103218,
+        "wicket": 0.037097,
+        "extra": 0.034745
+      },
+      "middle|pace|rhb": {
+        "dot": 0.219277,
+        "1": 0.412951,
+        "2": 0.066075,
+        "3": 0.001234,
+        "4": 0.124211,
+        "6": 0.062476,
+        "wicket": 0.045186,
+        "extra": 0.068589
+      },
+      "middle|pace|lhb": {
+        "dot": 0.229766,
+        "1": 0.417123,
+        "2": 0.053343,
+        "3": 0.001888,
+        "4": 0.126515,
+        "6": 0.056179,
+        "wicket": 0.046412,
+        "extra": 0.068773
+      },
+      "middle|spin|rhb": {
+        "dot": 0.243388,
+        "1": 0.473297,
+        "2": 0.067079,
+        "3": 0.001741,
+        "4": 0.077839,
+        "6": 0.066243,
+        "wicket": 0.040353,
+        "extra": 0.030059
+      },
+      "middle|spin|lhb": {
+        "dot": 0.252489,
+        "1": 0.449207,
+        "2": 0.056376,
+        "3": 0.000784,
+        "4": 0.088854,
+        "6": 0.071544,
+        "wicket": 0.042782,
+        "extra": 0.037963
+      },
+      "death|pace|rhb": {
+        "dot": 0.173619,
+        "1": 0.345781,
+        "2": 0.076677,
+        "3": 0.002452,
+        "4": 0.133231,
+        "6": 0.103484,
+        "wicket": 0.080373,
+        "extra": 0.084382
+      },
+      "death|pace|lhb": {
+        "dot": 0.193108,
+        "1": 0.339697,
+        "2": 0.07054,
+        "3": 0.000543,
+        "4": 0.13039,
+        "6": 0.091269,
+        "wicket": 0.078652,
+        "extra": 0.095801
+      },
+      "death|spin|rhb": {
+        "dot": 0.211104,
+        "1": 0.399869,
+        "2": 0.068667,
+        "3": 0.001359,
+        "4": 0.080462,
+        "6": 0.120555,
+        "wicket": 0.068896,
+        "extra": 0.049089
+      },
+      "death|spin|lhb": {
+        "dot": 0.186753,
+        "1": 0.400227,
+        "2": 0.087655,
+        "3": 0.000199,
+        "4": 0.081452,
+        "6": 0.100435,
+        "wicket": 0.076157,
+        "extra": 0.067121
+      }
+    }
+  }
+}

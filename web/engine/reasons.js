@@ -120,16 +120,15 @@ export function scoreReasons(state, activeWeights, fallbackWeights = null) {
   const choiceProb = chosenType === "spin" ? pSpin : 1 - pSpin;
   const dir = chosenType === "spin" ? 1 : -1;
 
-  // Phase directional contribution: middle/death use their coefficients; powerplay uses intercept baseline.
-  let phaseActive = true;
-  let phaseContrib = 0;
+  // Phase directional contribution: powerplay uses intercept; middle/death use intercept + phase delta.
+  const phaseActive = true;
+  let phaseLogit = mb.intercept;
   if (x.phase_middle > 0) {
-    phaseContrib = dir * w.phase_middle * x.phase_middle;
+    phaseLogit = mb.intercept + w.phase_middle * x.phase_middle;
   } else if (x.phase_death > 0) {
-    phaseContrib = dir * w.phase_death * x.phase_death;
-  } else {
-    phaseContrib = dir * mb.intercept;
+    phaseLogit = mb.intercept + w.phase_death * x.phase_death;
   }
+  const phaseContrib = dir * phaseLogit;
 
   // Matchup: LHB vs spin/pace, plus bowler-type matchup signal if striker is RHB against leg/off-spin or pace
   const matchupActive = x.striker_lhb > 0;

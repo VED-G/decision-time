@@ -1,0 +1,96 @@
+{
+  "dataset": {
+    "repo": "ritesh-ojha/IPL-DATASET",
+    "license": "MIT",
+    "provenance": "unconfirmed (upstream origin not stated in dataset README)",
+    "totalBallsAllSeasons": 295732,
+    "totalMatchesAllSeasons": 1243,
+    "dateRangeAllSeasons": [
+      "2008-04-18",
+      "2026-05-31"
+    ],
+    "bothKnownAllSeasonsPct": 35.9,
+    "totalBalls2024Plus": 51915,
+    "matches2024Plus": 219,
+    "bothKnown2024PlusPct": 70.21,
+    "bowlingStylesMapping": {
+      "rf": "pace",
+      "rfm": "pace",
+      "rmf": "pace",
+      "rm": "pace",
+      "lf": "pace",
+      "lfm": "pace",
+      "lmf": "pace",
+      "lm": "pace",
+      "ob": "spin",
+      "sla": "spin",
+      "lb": "spin",
+      "lbg": "spin",
+      "lws": "spin",
+      "Na": "non-bowler"
+    }
+  },
+  "split": {
+    "method": "chronological by match_date",
+    "trainWindow": "2024-03-01 to 2025-12-31",
+    "testWindow": "2026-01-01 onward",
+    "allSeasonsBaselineTrainWindow": "2008-04-18 to 2025-12-31"
+  },
+  "modelA": {
+    "trainBalls": 27481,
+    "testBalls": 8970,
+    "testLogLoss": 1.63208,
+    "phaseBaselineTestLogLoss": 1.63645,
+    "cellTrainCounts": {
+      "powerplay|pace|rhb": 4444,
+      "powerplay|pace|lhb": 2980,
+      "powerplay|spin|rhb": 772,
+      "powerplay|spin|lhb": 436,
+      "middle|pace|rhb": 3251,
+      "middle|pace|lhb": 2108,
+      "middle|spin|rhb": 4588,
+      "middle|spin|lhb": 2595,
+      "death|pace|rhb": 3246,
+      "death|pace|lhb": 1945,
+      "death|spin|rhb": 747,
+      "death|spin|lhb": 369
+    }
+  },
+  "modelB": {
+    "trainDecisions": 4420,
+    "testDecisions": 1439,
+    "allSeasonsPhaseBaselineTrainDecisions": 22341,
+    "testSpinRate": 0.3398,
+    "testLogLoss": 0.55802,
+    "baselineLogLoss": 0.55895,
+    "allSeasonsPhaseBaselineLogLoss": 0.58152,
+    "testBrierScore": 0.18874,
+    "testAccuracy": 0.7005,
+    "calibration": [
+      {
+        "binLabel": "0\u201320%",
+        "count": 627,
+        "meanPred": 0.1491,
+        "actualRate": 0.1467
+      },
+      {
+        "binLabel": "20\u201340%",
+        "count": 132,
+        "meanPred": 0.2352,
+        "actualRate": 0.2273
+      },
+      {
+        "binLabel": "40\u201360%",
+        "count": 397,
+        "meanPred": 0.5402,
+        "actualRate": 0.5164
+      },
+      {
+        "binLabel": "60\u201380%",
+        "count": 283,
+        "meanPred": 0.6391,
+        "actualRate": 0.5724
+      }
+    ]
+  }
+}
