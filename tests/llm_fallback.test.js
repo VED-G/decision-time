@@ -313,3 +313,25 @@ test("dailyRequestCap falls back to template once cap is reached", async () => {
   assert.equal(r3.out.body.source, "template");
   assert.equal(r3.out.body.dailyCapReached, true);
 });
+
+test("malformed JSON body and throwing req.body getter return clean 400", async () => {
+  const handler = createExplainHandler({ getEnv: () => ({}) });
+  const r1 = mockRes();
+  await handler(makeReq("{not-json"), r1);
+  assert.equal(r1.out.statusCode, 400);
+  assert.equal(r1.out.body.error, "Invalid JSON body");
+
+  const r2 = mockRes();
+  await handler(
+    {
+      method: "POST",
+      headers: { "x-forwarded-for": "127.0.0.1" },
+      get body() {
+        throw new SyntaxError("Unexpected token");
+      },
+    },
+    r2
+  );
+  assert.equal(r2.out.statusCode, 400);
+  assert.equal(r2.out.body.error, "Invalid JSON body");
+});

@@ -295,7 +295,55 @@ async function run() {
       await context.close();
     }
 
-    console.log("PLAYWRIGHT 3-SCREEN VERIFICATION PASSED:");
+    // Fallback check with /api/explain network blocked (pregenerated -> template, Templates only, Try to break it)
+    const fallbackCtx = await browser.newContext({
+      viewport: { width: 390, height: 844 },
+      isMobile: true,
+      hasTouch: true,
+    });
+    const fallbackPage = await fallbackCtx.newPage();
+    let interceptedExplainCalls = 0;
+    await fallbackPage.route("**/api/explain", (route) => {
+      interceptedExplainCalls += 1;
+      route.abort();
+    });
+    await fallbackPage.goto(BASE_URL + "/#demo", { waitUntil: "networkidle" });
+    await fallbackPage.waitForSelector("#demoScreen:not(.hidden)");
+    await fallbackPage.waitForFunction(() =>
+      document.getElementById("sourceBadge")?.textContent?.includes("pre-generated (Groq)")
+    );
+
+    // Move to Decision 2 + Hinglish + Nerd (missing in pregenerated.json -> /api/explain aborted -> template fallback)
+    await fallbackPage.click("#nextDecisionBtn");
+    await fallbackPage.waitForFunction(() =>
+      document.getElementById("decisionCounterBadge")?.textContent?.includes("Decision 2 of")
+    );
+    await fallbackPage.click("#settingsBtn");
+    await fallbackPage.click("#langHiBtn");
+    await fallbackPage.click(".level-btn[data-level='nerd']");
+    await fallbackPage.click("#closeSheetBtn");
+    await fallbackPage.waitForFunction(() =>
+      document.getElementById("sourceBadge")?.textContent === "Source: template"
+    );
+    assert.ok(interceptedExplainCalls >= 1, "Expected blocked /api/explain fallback to trigger");
+
+    // "Try to break it" works with network blocked
+    await fallbackPage.click("#breakItBtn");
+    await fallbackPage.waitForSelector("#breakItResult:not(.hidden)");
+    const breakText = await fallbackPage.textContent("#breakItResult");
+    assert.match(breakText, /REJECTED/);
+    assert.match(breakText, /Safe template shown instead:/);
+
+    // "Templates only" forces template source even on pre-generated Decision 1
+    await fallbackPage.click("#settingsBtn");
+    await fallbackPage.check("#templatesOnlyToggle");
+    await fallbackPage.click("#resetBtn");
+    await fallbackPage.waitForFunction(() =>
+      document.getElementById("sourceBadge")?.textContent === "Source: template"
+    );
+    await fallbackCtx.close();
+
+    console.log("PLAYWRIGHT 3-SCREEN & NETWORK-BLOCKED FALLBACK VERIFICATION PASSED:");
     console.table(results);
   } finally {
     await browser.close();
