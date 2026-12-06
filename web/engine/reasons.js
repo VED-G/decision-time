@@ -249,11 +249,12 @@ export function scoreReasons(state, activeWeights, fallbackWeights = null, optio
     };
   }
 
+  const setBatterTrigger = Number(state.strikerBalls ?? 0) >= 15 ? "settled" : "scoring_fast";
   const ranked = positiveReasons.map((r) => {
     const share = r.contribution / sumPositive;
     return {
       id: r.id,
-      label: getReasonLabel(r.id, level, language),
+      label: getReasonLabel(r.id, level, language, { setBatterTrigger }),
       contribution: Number(r.contribution.toFixed(6)),
       probability: share,
       share,
@@ -277,6 +278,7 @@ export function scoreReasons(state, activeWeights, fallbackWeights = null, optio
     choiceProbPct: Math.round(choiceProb * 100),
     typicalChoiceOnly: false,
     topReason,
+    setBatterTrigger,
     modelShare: topReason.share,
     shownAlternatives,
     mostlySingleFactor,

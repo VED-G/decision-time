@@ -1,34 +1,34 @@
 {
-  "generatedAt": "2026-12-06T09:13:40.984Z",
+  "generatedAt": "2026-12-06T09:37:43.969Z",
   "llmMode": "paraphrase",
-  "totalGenerated": 49,
+  "totalGenerated": 29,
   "counts": {
-    "groq": 49,
+    "groq": 29,
     "gemini": 0,
-    "skippedTemplate": 17,
+    "skippedTemplate": 37,
     "rejected": 0
   },
   "entries": {
     "bowl-over-5::newbie::en": {
-      "text": "Ishaan Bedi is settled on 23 runs off 11 balls. Pranav Kulkarni likely comes on for a breakthrough.",
+      "text": "Ishaan Bedi is scoring fast on 23 off 11 balls. Pranav Kulkarni likely comes on for a breakthrough.",
       "reasonsUsed": [
-        "set_batter"
+        "form"
       ],
       "provider": "groq",
       "llmMode": "paraphrase",
       "validated": true
     },
     "bowl-over-5::newbie::hinglish": {
-      "text": "Ishaan Bedi 23 runs par set hain (11 balls). Shayad wicket lene ke liye Pranav Kulkarni aaye hain.",
+      "text": "Ishaan Bedi tez khel rahe hain (23 runs, 11 balls). Shayad Pranav Kulkarni wicket lene aaye hain.",
       "reasonsUsed": [
-        "set_batter"
+        "form"
       ],
       "provider": "groq",
       "llmMode": "paraphrase",
       "validated": true
     },
     "bowl-over-5::regular::en": {
-      "text": "Ishaan Bedi has 23 off 11 balls with 139 needed in 96 balls. Pranav Kulkarni likely comes on to challenge him. His recent 5-match form probably matters too.",
+      "text": "Ishaan Bedi is scoring quickly, so Pranav Kulkarni likely comes on to challenge him. His recent 5-match form probably matters too.",
       "reasonsUsed": [
         "set_batter",
         "form"
@@ -38,7 +38,7 @@
       "validated": true
     },
     "bowl-over-5::regular::hinglish": {
-      "text": "Ishaan Bedi 23 (11) par set hain aur 96 balls mein 139 chahiye, toh Pranav Kulkarni shayad wicket lene aaye. Lagta hai unki pichle 5 matches ki form bhi kaam aa rahi hai.",
+      "text": "Ishaan Bedi 11 balls mein 23 bana rahe hain aur 96 balls mein 139 chahiye. Isliye lagta hai Pranav Kulkarni shayad wicket lene aaye. Pichle 5 matches ki form bhi iska karan ho sakti hai.",
       "reasonsUsed": [
         "set_batter",
         "form"
@@ -48,7 +48,7 @@
       "validated": true
     },
     "bowl-over-5::nerd::en": {
-      "text": "Pranav Kulkarni's entry is likely driven by the set batter and wickets state, with Ishaan Bedi on 23 off 11 and an RRR of 8.7. This accounts for a 32% share. His rolling 5-match form also plays a secondary role, contributing 30%.",
+      "text": "Ishaan Bedi's quick 23 off 11 and the 8.7 RRR likely drive Pranav Kulkarni's entry, which holds a 32% share. His rolling 5-match form also contributes, accounting for 30% of the decision.",
       "reasonsUsed": [
         "set_batter",
         "form"
@@ -58,7 +58,7 @@
       "validated": true
     },
     "bowl-over-5::nerd::hinglish": {
-      "text": "Lagta hai Ishaan Bedi (23/11, RRR 8.7) settled hai aur Pranav Kulkarni ko drive kar raha hai (32%). Shayad rolling 5-match form (30%) bhi yahan kaam aa raha hai.",
+      "text": "Lagta hai Ishaan Bedi ki 23/11 ki state aur 8.7 RRR ne Pranav Kulkarni ko set karwa diya (32%). Shayad rolling 5-match form (30%) bhi is decision ka karan hai.",
       "reasonsUsed": [
         "set_batter",
         "form"
@@ -68,7 +68,7 @@
       "validated": true
     },
     "bowl-over-6::newbie::en": {
-      "text": "Likely a pace move for the first 6 overs. Kabir Verma probably brings on Vikram Rathore in over 6.",
+      "text": "Likely a pace move for the first 6 overs. Kabir Verma brings on Vikram Rathore in over 6.",
       "reasonsUsed": [
         "phase"
       ],
@@ -77,7 +77,7 @@
       "validated": true
     },
     "bowl-over-6::newbie::hinglish": {
-      "text": "Abhi pehle 6 overs hain, isliye Kabir Verma shayad Vikram Rathore ki pace bowling laaye hain.",
+      "text": "Pehle 6 overs mein lagta hai Kabir Verma ne Vikram Rathore ki pace bowling chuni hai.",
       "reasonsUsed": [
         "phase"
       ],
@@ -95,7 +95,7 @@
       "validated": true
     },
     "bowl-over-6::regular::hinglish": {
-      "text": "Powerplay ke daur mein Kabir Verma shayad Vikram Rathore ki medium-fast bowling se control chahte hain. Lagta hai yeh unka main focus hai.",
+      "text": "Powerplay ke daur mein Kabir Verma shayad Vikram Rathore ki medium-fast bowling se control chahte hain. Lagta hai yeh unka main focus hai. Bas thoda dhyan se khelna hoga.",
       "reasonsUsed": [
         "phase"
       ],
@@ -104,16 +104,7 @@
       "validated": true
     },
     "bowl-over-6::nerd::en": {
-      "text": "The powerplay phase (over 6) likely drives 97% of the positive model score for pace. This aligns with the 83% pace probability for Vikram Rathore.",
-      "reasonsUsed": [
-        "phase"
-      ],
-      "provider": "groq",
-      "llmMode": "paraphrase",
-      "validated": true
-    },
-    "bowl-over-6::nerd::hinglish": {
-      "text": "Powerplay ke 6th over mein lagta hai innings phase ka share 97% hai. Isme 83% pace probability hai, aur bowler Vikram Rathore hai.",
+      "text": "It is likely that the powerplay phase, specifically over 6, drives 97% of the positive model score for pace. This aligns with the 83% pace probability for Vikram Rathore. The early stage of the innings probably explains this strong statistical lean.",
       "reasonsUsed": [
         "phase"
       ],
@@ -131,16 +122,7 @@
       "validated": true
     },
     "bowl-over-7::newbie::hinglish": {
-      "text": "Abhi beech ke overs chal rahe hain, isliye Kabir Verma shayad Pranav Kulkarni ki spin bowling laaye hain.",
-      "reasonsUsed": [
-        "phase"
-      ],
-      "provider": "groq",
-      "llmMode": "paraphrase",
-      "validated": true
-    },
-    "bowl-over-7::regular::en": {
-      "text": "In the middle overs at over 7, Kabir Verma likely picks spin with Pranav Kulkarni. This right-arm offbreak bowler fits the stage well. It is probably the right call.",
+      "text": "Beech ke overs mein lagta hai Kabir Verma ne Pranav Kulkarni ki spin laayi hai.",
       "reasonsUsed": [
         "phase"
       ],
@@ -149,7 +131,7 @@
       "validated": true
     },
     "bowl-over-7::regular::hinglish": {
-      "text": "Over 7 mein, Kabir Verma shayad Pranav Kulkarni ki offbreak se control chahte hain. Lagta hai beech ke overs mein yehi strategy hai.",
+      "text": "Over 7 mein lagta hai Kabir Verma Pranav Kulkarni ki offbreak se control chahte hain. Beech ke overs mein yeh chahiye. Shayad yahi plan hai.",
       "reasonsUsed": [
         "phase"
       ],
@@ -158,7 +140,16 @@
       "validated": true
     },
     "bowl-over-7::nerd::en": {
-      "text": "The middle phase, around over 7, likely drives 78% of the positive model score for spin. This suggests a 64% probability that Pranav Kulkarni will be selected.",
+      "text": "The middle phase, specifically over 7, likely drives 78% of the positive model score for spin. This aligns with the 64% spin probability for Pranav Kulkarni.",
+      "reasonsUsed": [
+        "phase"
+      ],
+      "provider": "groq",
+      "llmMode": "paraphrase",
+      "validated": true
+    },
+    "bowl-over-7::nerd::hinglish": {
+      "text": "Middle over 7 mein lagta hai phase ka share 78% hai. Isme 64% spin probability hai, bowler Pranav Kulkarni hai.",
       "reasonsUsed": [
         "phase"
       ],
@@ -167,7 +158,7 @@
       "validated": true
     },
     "bowl-over-8::newbie::en": {
-      "text": "It's probably a spin move for the middle overs. Kabir Verma brings on Tejas Nair in over 8.",
+      "text": "Likely a spin move for the middle overs. Kabir Verma brings on Tejas Nair in over 8.",
       "reasonsUsed": [
         "phase"
       ],
@@ -176,7 +167,7 @@
       "validated": true
     },
     "bowl-over-8::newbie::hinglish": {
-      "text": "Abhi beech ke overs chal rahe hain, isliye Kabir Verma shayad Tejas Nair ki spin bowling laaye hain.",
+      "text": "Beech ke overs chal rahe hain, isliye Kabir shayad Tejas ki spin laaye hain.",
       "reasonsUsed": [
         "phase"
       ],
@@ -185,7 +176,7 @@
       "validated": true
     },
     "bowl-over-8::regular::en": {
-      "text": "With the game settling in, Kabir Verma probably turns to Tejas Nair's spin. The middle overs suit his slow left-arm style perfectly.",
+      "text": "With the game settling in around over 8, Kabir Verma probably turns to Tejas Nair. The slow left-arm spinner fits the middle stage nicely.",
       "reasonsUsed": [
         "phase"
       ],
@@ -193,8 +184,8 @@
       "llmMode": "paraphrase",
       "validated": true
     },
-    "bowl-over-8::nerd::en": {
-      "text": "The middle phase, around over 8, likely drives 83% of the positive model score. This strongly favors spin, giving Tejas Nair a 63% probability. It is probably the key factor here.",
+    "bowl-over-8::regular::hinglish": {
+      "text": "Over 8 mein, Kabir Verma shayad Tejas Nair ki slow bowling se control chahte hain. Lagta hai beech ke overs mein yehi strategy hai.",
       "reasonsUsed": [
         "phase"
       ],
@@ -212,7 +203,7 @@
       "validated": true
     },
     "bowl-over-11::newbie::hinglish": {
-      "text": "Beech ke overs chal rahe hain, isliye lagta hai Kabir Verma ne Arjun Menon ki spin uthayi hai.",
+      "text": "Beech ke overs chal rahe hain, isliye Kabir Verma ne shayad Arjun Menon ko spin bowling ke liye bheja hai.",
       "reasonsUsed": [
         "phase"
       ],
@@ -221,7 +212,7 @@
       "validated": true
     },
     "bowl-over-11::regular::en": {
-      "text": "With the game settling in, Kabir Verma probably turns to Arjun Menon's legbreak googly. It's a smart pick for this stage of the innings.",
+      "text": "With the game in the middle overs, Kabir Verma probably picks Arjun Menon. The legbreak googly fits this stage well. It is a smart choice for the team.",
       "reasonsUsed": [
         "phase"
       ],
@@ -229,8 +220,8 @@
       "llmMode": "paraphrase",
       "validated": true
     },
-    "bowl-over-11::regular::hinglish": {
-      "text": "Over 11 mein, Kabir Verma shayad Arjun Menon ki legbreak googly se control chahte hain. Lagta hai beech ke overs mein yeh strategy kaam aayegi.",
+    "bowl-over-11::nerd::hinglish": {
+      "text": "Lagta hai middle overs mein phase ka share 81% hai. Isme 56% spin probability hai, jise Arjun Menon handle kar raha hai.",
       "reasonsUsed": [
         "phase"
       ],
@@ -239,7 +230,7 @@
       "validated": true
     },
     "bowl-over-12::newbie::en": {
-      "text": "It's probably a spin move for the middle overs. Kabir Verma brings on Pranav Kulkarni in over 12.",
+      "text": "Likely a spin move for the middle overs. Kabir Verma brings on Pranav Kulkarni in over 12.",
       "reasonsUsed": [
         "phase"
       ],
@@ -248,72 +239,7 @@
       "validated": true
     },
     "bowl-over-12::newbie::hinglish": {
-      "text": "Abhi beech ke overs chal rahe hain, isliye Kabir Verma shayad Pranav Kulkarni ki spin bowling laaye hain.",
-      "reasonsUsed": [
-        "phase"
-      ],
-      "provider": "groq",
-      "llmMode": "paraphrase",
-      "validated": true
-    },
-    "bowl-over-12::regular::hinglish": {
-      "text": "Over 12 mein, beech ke overs mein, Kabir Verma shayad Pranav Kulkarni ki right-arm offbreak se control chahte hain. Lagta hai yeh unka plan hai.",
-      "reasonsUsed": [
-        "phase"
-      ],
-      "provider": "groq",
-      "llmMode": "paraphrase",
-      "validated": true
-    },
-    "bowl-over-12::nerd::en": {
-      "text": "We are likely in the middle phase, around over 12. This timing probably drives 90% of the positive model score for spin. It supports a 54% spin probability with Pranav Kulkarni.",
-      "reasonsUsed": [
-        "phase"
-      ],
-      "provider": "groq",
-      "llmMode": "paraphrase",
-      "validated": true
-    },
-    "bowl-over-14::newbie::en": {
-      "text": "It's likely the 4-over limit. Vikram Rathore still has 3 overs left.",
-      "reasonsUsed": [
-        "quota"
-      ],
-      "provider": "groq",
-      "llmMode": "paraphrase",
-      "validated": true
-    },
-    "bowl-over-14::newbie::hinglish": {
-      "text": "Har bowler ko 4 overs milte hain, aur Vikram Rathore ke 3 overs bache hain, shayad isliye badlaav hua.",
-      "reasonsUsed": [
-        "quota"
-      ],
-      "provider": "groq",
-      "llmMode": "paraphrase",
-      "validated": true
-    },
-    "bowl-over-14::regular::hinglish": {
-      "text": "4-over limit ki wajah se Vikram Rathore ke paas 3 overs bache hain, shayad isliye unhe bulaya gaya. Lagta hai set batter aur wickets bhi iska karan hai.",
-      "reasonsUsed": [
-        "quota",
-        "set_batter"
-      ],
-      "provider": "groq",
-      "llmMode": "paraphrase",
-      "validated": true
-    },
-    "bowl-over-14::nerd::en": {
-      "text": "The 4-over quota (43%) likely drives Vikram Rathore's recall at 1/4 overs, defending 71 off 42 balls (RRR 10.1). The set batter & wickets state (31%) is probably the secondary factor.",
-      "reasonsUsed": [
-        "quota",
-        "set_batter"
-      ],
-      "provider": "groq",
-      "llmMode": "paraphrase",
-      "validated": true
-    },
-    "bowl-over-15::newbie::en": {
-      "text": "Likely a spin move for the middle overs. Kabir Verma brings on Arjun Menon in over 15.",
+      "text": "Beech ke overs chal rahe hain, isliye lagta hai Kabir Verma ne Pranav Kulkarni ki spin laayi hai.",
       "reasonsUsed": [
         "phase"
       ],
@@ -322,43 +248,7 @@
       "validated": true
     },
     "bowl-over-15::newbie::hinglish": {
-      "text": "Beech ke overs chal rahe hain, isliye lagta hai Kabir Verma ne Arjun Menon ki spin laayi hai.",
-      "reasonsUsed": [
-        "phase"
-      ],
-      "provider": "groq",
-      "llmMode": "paraphrase",
-      "validated": true
-    },
-    "bowl-over-15::regular::en": {
-      "text": "With the game reaching over 15, Kabir Verma likely turns to Arjun Menon. The legbreak googly is a smart pick for this stage. It probably fits the current flow perfectly.",
-      "reasonsUsed": [
-        "phase"
-      ],
-      "provider": "groq",
-      "llmMode": "paraphrase",
-      "validated": true
-    },
-    "bowl-over-15::nerd::en": {
-      "text": "It is likely that the middle innings phase, specifically around over 15, drives 92% of the positive model score for spin. This context supports a 47% probability for Arjun Menon.",
-      "reasonsUsed": [
-        "phase"
-      ],
-      "provider": "groq",
-      "llmMode": "paraphrase",
-      "validated": true
-    },
-    "bowl-over-16::newbie::en": {
-      "text": "Likely a pace move for the last 5 overs. Kabir Verma brings on Rohan Deshmukh in over 16.",
-      "reasonsUsed": [
-        "phase"
-      ],
-      "provider": "groq",
-      "llmMode": "paraphrase",
-      "validated": true
-    },
-    "bowl-over-16::newbie::hinglish": {
-      "text": "Aakhri 5 overs hain, isliye Kabir Verma shayad Rohan Deshmukh ki pace bowling laaye hain.",
+      "text": "Beech ke overs chal rahe hain, isliye Kabir Verma ne shayad Arjun Menon ki spin laayi hai.",
       "reasonsUsed": [
         "phase"
       ],
@@ -367,90 +257,17 @@
       "validated": true
     },
     "bowl-over-16::regular::hinglish": {
-      "text": "Death overs mein Kabir Verma shayad Rohan Deshmukh ki fast bowling se control chahte hain. Lagta hai set batter aur wickets bhi iska karan hai.",
+      "text": "Over 16 mein, aakhri 5 overs ka daur hai. Kabir Verma shayad Rohan Deshmukh ki right-arm fast bowling se control chahte hain. Saath hi set batter aur wickets bhi wajah ho sakti hai.",
       "reasonsUsed": [
         "phase",
         "set_batter"
-      ],
-      "provider": "groq",
-      "llmMode": "paraphrase",
-      "validated": true
-    },
-    "bowl-over-16::nerd::en": {
-      "text": "The death phase (over 16) likely drives 45% of the positive pace score, showing an 87% probability for Rohan Deshmukh. Additionally, the set batter and wickets state probably contributes 28% to this assessment.",
-      "reasonsUsed": [
-        "phase",
-        "set_batter"
-      ],
-      "provider": "groq",
-      "llmMode": "paraphrase",
-      "validated": true
-    },
-    "bowl-over-17::newbie::en": {
-      "text": "Likely a pace move for the last 5 overs. Kabir Verma brings on Zaid Qureshi in over 17.",
-      "reasonsUsed": [
-        "phase"
-      ],
-      "provider": "groq",
-      "llmMode": "paraphrase",
-      "validated": true
-    },
-    "bowl-over-17::newbie::hinglish": {
-      "text": "Aakhri 5 overs mein Kabir Verma ne shayad Zaid Qureshi ko pace bowling ke liye bheja hai.",
-      "reasonsUsed": [
-        "phase"
-      ],
-      "provider": "groq",
-      "llmMode": "paraphrase",
-      "validated": true
-    },
-    "bowl-over-17::regular::en": {
-      "text": "With just five overs left, Kabir Verma likely picks Zaid Qureshi. The left-arm fast-medium bowler fits the late-game pace need perfectly.",
-      "reasonsUsed": [
-        "phase"
-      ],
-      "provider": "groq",
-      "llmMode": "paraphrase",
-      "validated": true
-    },
-    "bowl-over-17::nerd::en": {
-      "text": "The death phase (over 17) likely drives 65% of the positive model score for pace. This aligns with the 82% pace probability for Zaid Qureshi.",
-      "reasonsUsed": [
-        "phase"
-      ],
-      "provider": "groq",
-      "llmMode": "paraphrase",
-      "validated": true
-    },
-    "bowl-over-20::newbie::en": {
-      "text": "Likely a pace move for the last 5 overs. Kabir Verma brings on Vikram Rathore in over 20.",
-      "reasonsUsed": [
-        "phase"
-      ],
-      "provider": "groq",
-      "llmMode": "paraphrase",
-      "validated": true
-    },
-    "bowl-over-20::newbie::hinglish": {
-      "text": "Aakhri 5 overs hain, isliye lagta hai Kabir Verma ne Vikram Rathore ki pace bowling laayi hai.",
-      "reasonsUsed": [
-        "phase"
       ],
       "provider": "groq",
       "llmMode": "paraphrase",
       "validated": true
     },
     "bowl-over-20::regular::en": {
-      "text": "With just five overs left, Kabir Verma probably picks Vikram Rathore for his pace. It's a smart call for this late stage of the game.",
-      "reasonsUsed": [
-        "phase"
-      ],
-      "provider": "groq",
-      "llmMode": "paraphrase",
-      "validated": true
-    },
-    "bowl-over-20::nerd::en": {
-      "text": "The death phase, specifically over 20, likely drives 82% of the positive model score for pace. This aligns with the 73% pace probability for Vikram Rathore.",
+      "text": "With just five overs left, Kabir Verma probably picks Vikram Rathore. He likely wants that extra pace to finish the game off.",
       "reasonsUsed": [
         "phase"
       ],

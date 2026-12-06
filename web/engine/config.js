@@ -55,7 +55,12 @@ export const REASON_LABELS = {
   set_batter: {
     newbie: { en: "settled batter at the crease", hinglish: "set batter aur wickets" },
     regular: { en: "settled batter & wickets down", hinglish: "set batter aur wickets" },
-    nerd: { en: "set batter & wickets state", hinglish: "set batter & wickets state" },
+    nerd: { en: "set batter (balls faced) & wickets state", hinglish: "set batter (balls faced) & wickets" },
+  },
+  set_batter_fast: {
+    newbie: { en: "batter scoring fast", hinglish: "tez khelta batter" },
+    regular: { en: "batter scoring quickly & wickets", hinglish: "tez scoring aur wickets" },
+    nerd: { en: "fast-scoring batter & wickets state", hinglish: "fast-scoring batter & wickets state" },
   },
   venue: {
     newbie: { en: "how this ground has played for spin", hinglish: "is ground par spin ka record kaisa raha hai" },
@@ -74,9 +79,12 @@ export const REASON_LABELS = {
   },
 };
 
-export function getReasonLabel(reasonId, level = "regular", language = "en") {
+export function getReasonLabel(reasonId, level = "regular", language = "en", context = {}) {
   const lvl = ["newbie", "regular", "nerd"].includes(level) ? level : "regular";
   const lang = language === "hinglish" ? "hinglish" : "en";
+  if (reasonId === "set_batter" && context?.setBatterTrigger === "scoring_fast") {
+    return REASON_LABELS.set_batter_fast[lvl][lang];
+  }
   return REASON_LABELS[reasonId]?.[lvl]?.[lang] || reasonId;
 }
 
@@ -149,6 +157,11 @@ export const REASON_HOOKS = {
   set_batter: [
     "set",
     "settled",
+    "scoring fast",
+    "scoring quickly",
+    "quickly",
+    "fast",
+    "tez",
     "runs off",
     "balls",
     "breakthrough",

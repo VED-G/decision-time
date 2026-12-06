@@ -16,6 +16,7 @@ export function buildFacts(decision, reasonResult, matchMeta = {}) {
   const typicalChoiceOnly = Boolean(reasonResult.typicalChoiceOnly || !reasonResult.topReason);
   const topReasonPct = typicalChoiceOnly ? null : Math.round(reasonResult.topReason.share * 100);
   const choiceProbPct = Math.round(reasonResult.choiceProb * 100);
+  const setBatterTrigger = Number(decision.strikerBalls ?? 0) >= 15 ? "settled" : "scoring_fast";
   const shownAlts = (reasonResult.shownAlternatives || []).map((a) => ({
     id: a.id,
     label: a.label,
@@ -118,6 +119,7 @@ export function buildFacts(decision, reasonResult, matchMeta = {}) {
     prevOverBoundaries: Number(decision.prevOverBoundaries ?? 0),
     prevOverBowler: decision.prevOverBowler || null,
     typicalChoiceOnly,
+    setBatterTrigger,
     topReasonId: reasonResult.topReason?.id || null,
     topReasonLabel: reasonResult.topReason?.label || "A typical choice here",
     topReasonPct,
