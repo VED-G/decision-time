@@ -3,9 +3,15 @@ import { isValidWeights, scoreReasons } from "./engine/reasons.js";
 import { buildFacts } from "./engine/facts.js";
 import { validateExplanation } from "./engine/validator.js";
 import { renderFieldShuffleText, renderTemplate } from "./engine/templates.js";
-
-const LEVELS = ["newbie", "regular", "nerd"];
-const LEVEL_NAMES = ["Newbie", "Regular", "Nerd"];
+import { evaluateOverDecision } from "./engine/sim.js";
+import {
+  VIEW_MODES,
+  createInitialViewState,
+  findActiveDecision,
+  getHonestMetricSummary,
+  getNextDecisionBallIndex,
+  switchViewMode,
+} from "./engine/ui_controller.js";
 
 const state = {
   timeline: null,
@@ -13,7 +19,8 @@ const state = {
   fallbackWeights: null,
   metrics: null,
   testSummary: null,
-  ballIndex: -1, // -1 = pre-match
+  mode: VIEW_MODES.KEY_MOMENTS,
+  ballIndex: 0,
   playing: false,
   playTimer: null,
   level: "regular",
@@ -23,7 +30,6 @@ const state = {
   clientCache: new Map(),
   currentDecision: null,
   currentFacts: null,
-  simModule: null, // Loaded in Tier 3 if available
 };
 
 const el = (id) => document.getElementById(id);
@@ -47,18 +53,15 @@ async function init() {
     fetchJsonOptional("./data/test_summary.json"),
   ]);
 
-  // Optional Tier 3 sim.js dynamic import
-  try {
-    state.simModule = await import("./engine/sim.js");
-  } catch {
-    state.simModule = null;
-  }
-
   state.fallbackWeights = fallback;
   state.activeWeights = isValidWeights(fitted) ? fitted : fallback;
   state.metrics = metrics;
   state.testSummary = testSummary;
   state.timeline = buildMatchTimeline(match);
+
+  const initial = createInitialViewState(state.timeline);
+  state.mode = initial.mode;
+  state.ballIndex = initial.ballIndex;
 
   bindEvents();
   renderSystemPanel();
@@ -70,9 +73,26 @@ function bindEvents() {
     const root = document.documentElement;
     const next = root.getAttribute("data-theme") === "dark" ? "light" : "dark";
     root.setAttribute("data-theme", next);
-    el("themeToggle").textContent = next === "dark" ? "Light mode" : "Dark mode";
+    el("themeIconMoon").classList.toggle("hidden", next === "dark");
+    el("themeIconSun").classList.toggle("hidden", next !== "dark");
   });
 
+  // Settings bottom sheet
+  const openSheet = () => {
+    el("sheetBackdrop").classList.remove("hidden");
+    el("settingsSheet").classList.remove("hidden");
+    el("settingsBtn").setAttribute("aria-expanded", "true");
+  };
+  const closeSheet = () => {
+    el("sheetBackdrop").classList.add("hidden");
+    el("settingsSheet").classList.add("hidden");
+    el("settingsBtn").setAttribute("aria-expanded", "false");
+  };
+  el("settingsBtn").addEventListener("click", openSheet);
+  el("closeSheetBtn").addEventListener("click", closeSheet);
+  el("sheetBackdrop").addEventListener("click", closeSheet);
+
+  // Playback
   el("nextBallBtn").addEventListener("click", () => {
     stopPlay();
     stepBall();
@@ -84,29 +104,50 @@ function bindEvents() {
   });
 
   el("playBtn").addEventListener("click", () => {
-    if (state.playing) {
-      stopPlay();
-    } else {
-      startPlay();
-    }
+    if (state.playing) stopPlay();
+    else startPlay();
   });
 
   el("resetBtn").addEventListener("click", () => {
     stopPlay();
-    state.ballIndex = -1;
-    state.currentDecision = null;
-    state.currentFacts = null;
+    if (state.mode === VIEW_MODES.KEY_MOMENTS) {
+      const initView = createInitialViewState(state.timeline);
+      state.ballIndex = initView.ballIndex;
+    } else {
+      state.ballIndex = 0;
+    }
     el("breakItResult").classList.add("hidden");
     renderCurrentBall();
+    closeSheet();
   });
 
-  el("levelSlider").addEventListener("input", (e) => {
-    const idx = Number(e.target.value);
-    state.level = LEVELS[idx] || "regular";
-    el("levelLabel").textContent = LEVEL_NAMES[idx] || "Regular";
-    refreshCurrentDecisionText();
-  });
+  // Mode segmented buttons (never resets ballIndex unexpectedly!)
+  for (const btn of [el("modeKeyBtn"), el("modeFullBtn")]) {
+    btn.addEventListener("click", () => {
+      const updated = switchViewMode({ mode: state.mode, ballIndex: state.ballIndex }, btn.dataset.mode);
+      state.mode = updated.mode;
+      state.ballIndex = updated.ballIndex;
+      el("modeKeyBtn").classList.toggle("active", state.mode === VIEW_MODES.KEY_MOMENTS);
+      el("modeFullBtn").classList.toggle("active", state.mode === VIEW_MODES.FULL_MATCH);
+      el("modeHeaderPill").textContent =
+        state.mode === VIEW_MODES.KEY_MOMENTS ? "Key moments" : "Full match";
+      renderSystemPanel();
+      renderCurrentBall();
+    });
+  }
 
+  // Level segmented buttons
+  for (const btn of document.querySelectorAll(".level-btn")) {
+    btn.addEventListener("click", () => {
+      state.level = btn.dataset.level;
+      for (const b of document.querySelectorAll(".level-btn")) {
+        b.classList.toggle("active", b.dataset.level === state.level);
+      }
+      refreshCurrentDecisionText();
+    });
+  }
+
+  // Language buttons
   for (const btn of [el("langEnBtn"), el("langHiBtn")]) {
     btn.addEventListener("click", () => {
       state.language = btn.dataset.lang;
@@ -126,7 +167,7 @@ function bindEvents() {
 
 function startPlay() {
   if (state.ballIndex >= state.timeline.ballSnapshots.length - 1) {
-    state.ballIndex = -1;
+    state.ballIndex = 0;
   }
   state.playing = true;
   el("playBtn").textContent = "Pause";
@@ -156,71 +197,67 @@ function stepBall() {
 }
 
 function stepToNextDecision() {
-  const snaps = state.timeline.ballSnapshots;
-  for (let i = state.ballIndex + 1; i < snaps.length; i++) {
-    if (snaps[i].decisionIdAtStart || snaps[i].shuffleAtStart) {
-      state.ballIndex = i;
-      renderCurrentBall();
-      return;
-    }
-  }
-  // Otherwise jump to end
-  state.ballIndex = snaps.length - 1;
+  const nextIdx = getNextDecisionBallIndex(state.timeline, state.ballIndex, state.mode);
+  state.ballIndex = nextIdx;
   renderCurrentBall();
 }
 
 function formatBallDesc(ev) {
-  if (ev.isWicket) return `WICKET (${ev.wicketKind})! ${ev.playerOut} out.`;
+  if (ev.isWicket) return `WICKET (${ev.wicketKind}) — ${ev.playerOut} out.`;
   if (ev.extraType) return `${ev.runsBatter + ev.runsExtras} (${ev.extraType})`;
-  if (ev.runsBatter === 4) return "FOUR! 4 runs.";
-  if (ev.runsBatter === 6) return "SIX! 6 runs.";
-  if (ev.runsBatter === 0) return "Dot ball (0 runs).";
+  if (ev.runsBatter === 4) return "FOUR (4 runs).";
+  if (ev.runsBatter === 6) return "SIX (6 runs).";
+  if (ev.runsBatter === 0) return "Dot ball (0).";
   return `${ev.runsBatter} run${ev.runsBatter === 1 ? "" : "s"}.`;
+}
+
+function renderConditionChips(snap) {
+  const chips = [];
+  const cond = state.timeline.matchMeta.conditions;
+  if (cond) {
+    chips.push(`Dew: ${cond.dew} (scripted)`);
+    chips.push(`Wind: ${cond.wind} (scripted)`);
+  }
+  if (snap.strikerRecentSr !== null && snap.strikerRecentSr !== undefined) {
+    chips.push(`${snap.striker} SR ${snap.strikerRecentSr} (scripted)`);
+  }
+  if (snap.bowlerRecentEcon !== null && snap.bowlerRecentEcon !== undefined) {
+    chips.push(`${snap.bowler} econ ${snap.bowlerRecentEcon} (scripted)`);
+  }
+  const container = el("conditionsChips");
+  container.innerHTML = "";
+  for (const text of chips) {
+    const span = document.createElement("span");
+    span.className = "cond-chip";
+    span.textContent = text;
+    container.appendChild(span);
+  }
 }
 
 function renderCurrentBall() {
   const snaps = state.timeline.ballSnapshots;
   const meta = state.timeline.matchMeta;
-  el("matchTeams").textContent = `${meta.battingTeam} vs ${meta.bowlingTeam}`;
-
-  if (state.ballIndex < 0) {
-    el("phaseBadge").textContent = "Pre-chase";
-    el("scoreDisplay").textContent = "0/0";
-    el("oversDisplay").textContent = "(0.0 ov)";
-    el("chaseDisplay").textContent = `Target ${meta.target} • Need ${meta.target} off 120`;
-    el("strikerDisplay").textContent = "Aarav Sethi";
-    el("nonStrikerDisplay").textContent = "Devansh Malhotra";
-    el("bowlerDisplay").textContent = "Rohan Deshmukh";
-    el("lastBallText").textContent = "Press Next ball or Next decision to start the chase.";
-    el("decisionHeadline").textContent = "Waiting for the first bowling decision…";
-    el("explanationText").textContent = "Tap Next ball or Next decision to inspect why the fielding captain likely made each bowling change.";
-    el("whySection").classList.add("hidden");
-    el("overOutcomeCard").classList.add("hidden");
-    el("breakItBtn").disabled = true;
-    return;
-  }
-
   const snap = snaps[state.ballIndex];
+
   el("phaseBadge").textContent = snap.phase[0].toUpperCase() + snap.phase.slice(1);
   el("scoreDisplay").textContent = `${snap.scoreRuns}/${snap.wicketsDown}`;
-  el("oversDisplay").textContent = `(${snap.oversDisplay} ov)`;
+  el("oversDisplay").textContent = `(${snap.oversDisplay})`;
   el("chaseDisplay").textContent =
     snap.runsRequired === 0
-      ? `Target reached!`
+      ? "Target reached"
       : `Target ${meta.target} • Need ${snap.runsRequired} off ${snap.ballsRemaining} (RRR ${snap.requiredRate.toFixed(1)})`;
 
-  el("strikerDisplay").textContent = `${snap.striker} (${snap.strikerStats.runs}* off ${snap.strikerStats.balls})`;
-  el("nonStrikerDisplay").textContent = `${snap.nonStriker} (${snap.nonStrikerStats.runs} off ${snap.nonStrikerStats.balls})`;
+  el("strikerDisplay").textContent = `${snap.striker} ${snap.strikerStats.runs}*(${snap.strikerStats.balls})`;
   el("bowlerDisplay").textContent = `${snap.bowler} (${snap.bowlerType})`;
   el("lastBallText").textContent = `Ov ${snap.over}.${snap.ball}: ${snap.bowler} to ${snap.event.batter} — ${formatBallDesc(snap.event)}`;
 
-  // Check if a decision or scripted shuffle occurred at this ball or most recent before it
-  const activeDecision = findLatestDecisionAtOrBefore(snap.seq);
+  renderConditionChips(snap);
+
+  const activeDecision = findActiveDecision(state.timeline, snap, state.mode);
   if (activeDecision) {
     renderDecision(activeDecision);
   }
 
-  // Check if an over just completed on this ball
   const overSummary = state.timeline.overSummaries.find((o) => o.afterSeq === snap.seq);
   if (overSummary) {
     renderOverOutcome(overSummary);
@@ -229,25 +266,37 @@ function renderCurrentBall() {
   }
 }
 
-function findLatestDecisionAtOrBefore(seq) {
-  let latest = null;
-  for (const d of state.timeline.decisions) {
-    if (d.beforeSeq <= seq) latest = d;
-  }
-  return latest;
-}
-
 async function renderDecision(decision) {
+  if (decision.decisionType === "opening_spell") {
+    state.currentDecision = decision;
+    state.currentFacts = null;
+    el("decisionCounterBadge").classList.add("hidden");
+    el("decisionTypeBadge").textContent = "Opening spell";
+    el("decisionTypeBadge").className = "badge badge-weights";
+    el("sourceBadge").textContent = "Source: none";
+    el("weightsBadge").textContent = "No model call";
+    el("decisionHeadline").textContent = `Over ${decision.over}: ${decision.bowler} opens the bowling (${decision.bowlerStyleLabel})`;
+    el("explanationText").textContent = "Opening spell — no bowling-change choice to explain yet.";
+    el("whySection").classList.add("hidden");
+    el("domainRulesBox").classList.add("hidden");
+    el("breakItBtn").disabled = true;
+    el("breakItResult").classList.add("hidden");
+    el("howExplainSource").textContent = "none (opening spell)";
+    return;
+  }
+
   if (decision.decisionType === "field_shuffle") {
     state.currentDecision = decision;
     state.currentFacts = null;
+    el("decisionCounterBadge").classList.add("hidden");
     el("decisionTypeBadge").textContent = "Demo-scripted";
     el("decisionTypeBadge").className = "badge badge-scripted";
     el("sourceBadge").textContent = "Source: scripted";
-    el("weightsBadge").textContent = "No fielder data in dataset";
+    el("weightsBadge").textContent = "No fielder data";
     el("decisionHeadline").textContent = `Over ${decision.over}: ${decision.title}`;
     el("explanationText").textContent = renderFieldShuffleText(decision, state.language);
     el("whySection").classList.add("hidden");
+    el("domainRulesBox").classList.add("hidden");
     el("breakItBtn").disabled = true;
     el("breakItResult").classList.add("hidden");
     return;
@@ -258,6 +307,13 @@ async function renderDecision(decision) {
   state.currentDecision = decision;
   state.currentFacts = facts;
 
+  if (state.mode === VIEW_MODES.KEY_MOMENTS && decision.keyMomentIndex) {
+    el("decisionCounterBadge").classList.remove("hidden");
+    el("decisionCounterBadge").textContent = `Decision ${decision.keyMomentIndex} of ${decision.keyMomentTotal}`;
+  } else {
+    el("decisionCounterBadge").classList.add("hidden");
+  }
+
   el("decisionTypeBadge").textContent = "Inference";
   el("decisionTypeBadge").className = "badge badge-inference";
   el("weightsBadge").textContent = `Weights: ${reasonResult.weightsSource}`;
@@ -265,18 +321,28 @@ async function renderDecision(decision) {
 
   el("whySection").classList.remove("hidden");
   el("topReasonLabel").textContent = reasonResult.topReason.label;
-  const pct = Math.round(reasonResult.confidence * 100);
+  const pct = Math.round(reasonResult.modelShare * 100);
   el("confidenceBarFill").style.width = `${pct}%`;
   el("confidenceBarTrack").setAttribute("aria-valuenow", String(pct));
-  el("topReasonPct").textContent = `${pct}% reason share`;
-  el("choiceProbNote").textContent = `Model ${reasonResult.chosenType} prob: ${reasonResult.choiceProbPct}%`;
+  el("topReasonPct").textContent = `${pct}%`;
 
-  const altUl = el("alternativesList");
-  altUl.innerHTML = "";
-  for (const alt of reasonResult.alternatives) {
-    const li = document.createElement("li");
-    li.textContent = `${alt.label} (${alt.pct}%)`;
-    altUl.appendChild(li);
+  if (reasonResult.mostlySingleFactor) {
+    el("mostlySingleNote").classList.remove("hidden");
+    el("alternativesBlock").classList.add("hidden");
+  } else {
+    el("mostlySingleNote").classList.add("hidden");
+    const alt = reasonResult.shownAlternatives[0];
+    el("alternativesBlock").classList.remove("hidden");
+    el("alternativeItem").textContent = `${alt.label} (${alt.pct}%)`;
+  }
+
+  if (reasonResult.domainRules && reasonResult.domainRules.length > 0) {
+    el("domainRulesBox").classList.remove("hidden");
+    el("domainRulesBox").innerHTML = reasonResult.domainRules
+      .map((r) => `<div><strong>${r.label}:</strong> ${r.text}</div>`)
+      .join("");
+  } else {
+    el("domainRulesBox").classList.add("hidden");
   }
 
   el("breakItBtn").disabled = false;
@@ -310,7 +376,11 @@ async function fetchAndShowExplanation(facts) {
     });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const data = await res.json();
-    const verdict = validateExplanation(data.text, facts);
+    const verdict = validateExplanation(
+      { text: data.text, reasons_used: data.reasonsUsed },
+      facts,
+      { level: lvl }
+    );
     if (verdict.ok) {
       const entry = { text: verdict.text, source: data.source || "template" };
       if (entry.source !== "template") {
@@ -330,11 +400,13 @@ function setExplanationOutput(text, source) {
   el("explanationText").textContent = text;
   el("sourceBadge").textContent = `Source: ${source}`;
   state.lastExplanationSource = source;
-  el("howExplainSource").textContent = source;
+  const srcEl = el("howExplainSource");
+  if (srcEl) srcEl.textContent = source;
 }
 
 function refreshCurrentDecisionText() {
   if (!state.currentDecision) return;
+  if (state.currentDecision.decisionType === "opening_spell") return;
   if (state.currentDecision.decisionType === "field_shuffle") {
     el("explanationText").textContent = renderFieldShuffleText(state.currentDecision, state.language);
     return;
@@ -347,16 +419,19 @@ function refreshCurrentDecisionText() {
 function handleTryToBreakIt() {
   if (!state.currentFacts) return;
   const facts = state.currentFacts;
-  const poisoned = `${facts.captain} probably picked ${facts.bowler} because their economy rate is 99 runs per over and Virat Kohli scored 88% against spin.`;
-  const verdict = validateExplanation(poisoned, facts);
+  const poisoned = {
+    text: `${facts.captain} probably picked ${facts.bowler} to manage pressure with economy 99 and Virat Kohli at 88%.`,
+    reasons_used: [facts.topReasonId],
+  };
+  const verdict = validateExplanation(poisoned, facts, { level: state.level, requireReasonsUsed: true });
   const safeTemplate = renderTemplate(facts, state.level, state.language);
 
   const box = el("breakItResult");
   box.classList.remove("hidden");
   box.innerHTML = `
-    <div><strong>Simulated rogue LLM output:</strong> "${poisoned}"</div>
-    <div style="margin-top:0.35rem;"><strong>Validator verdict:</strong> ${verdict.ok ? "Accepted" : `REJECTED (${verdict.reason})`}</div>
-    <div style="margin-top:0.35rem;"><strong>Safe template fallback displayed instead:</strong> "${safeTemplate}"</div>
+    <div><strong>Simulated rogue LLM output:</strong> "${poisoned.text}"</div>
+    <div style="margin-top:0.3rem;"><strong>Validator verdict:</strong> ${verdict.ok ? "Accepted" : `REJECTED (${verdict.reason})`}</div>
+    <div style="margin-top:0.3rem;"><strong>Safe template shown instead:</strong> "${safeTemplate}"</div>
   `;
 }
 
@@ -365,58 +440,93 @@ function renderOverOutcome(summary) {
   card.classList.remove("hidden");
   el("outcomeHeadline").textContent = `End of Over ${summary.over}: ${summary.bowler} conceded ${summary.actualRuns} run${summary.actualRuns === 1 ? "" : "s"}, ${summary.actualWickets} wicket${summary.actualWickets === 1 ? "" : "s"}`;
 
-  if (state.simModule && typeof state.simModule.evaluateOverDecision === "function") {
-    const simResult = state.simModule.evaluateOverDecision(summary, state.activeWeights, 2026 + summary.over);
-    el("outcomeBody").textContent = simResult.summaryText;
-    const rangesEl = el("outcomeRanges");
-    rangesEl.classList.remove("hidden");
-    rangesEl.innerHTML = `
-      <div class="range-tile"><strong>Actual over</strong><br/>${summary.actualRuns} runs, ${summary.actualWickets} wkt</div>
-      <div class="range-tile"><strong>Alt (${simResult.altBowlerType}) p10–p90 runs</strong><br/>${simResult.altRunsP10}–${simResult.altRunsP90} runs (min ${simResult.altRunsMin}, max ${simResult.altRunsMax})</div>
-      <div class="range-tile"><strong>Outcome percentile</strong><br/>${simResult.actualRunsPercentile}th percentile of ${simResult.runs} simulated ${simResult.altBowlerType} overs</div>
+  const simResult = evaluateOverDecision(summary, state.activeWeights, 2026 + summary.over);
+  el("outcomeBody").textContent = simResult.summaryText;
+  el("outcomeRanges").innerHTML = `
+    <div class="range-tile"><strong>Actual over</strong><br/>${summary.actualRuns} runs, ${summary.actualWickets} wkt</div>
+    <div class="range-tile"><strong>Alt (${simResult.altBowlerType}) p10–p90</strong><br/>${simResult.altRunsP10}–${simResult.altRunsP90} runs (min ${simResult.altRunsMin}, max ${simResult.altRunsMax})</div>
+    <div class="range-tile"><strong>Percentile</strong><br/>${simResult.actualRunsPercentile}th of ${simResult.runs} simulated overs</div>
+  `;
+}
+
+function buildHowPanelHtml() {
+  const fitted = Boolean(state.activeWeights?.fitted) && Number(state.activeWeights?.fittedOnBalls) > 0;
+  const wLabel = fitted
+    ? `fitted on ${Number(state.activeWeights.fittedOnDecisions).toLocaleString("en-US")} overs (${Number(state.activeWeights.fittedOnBalls).toLocaleString("en-US")} balls)`
+    : "demo assumptions";
+  const modeLabel = state.mode === VIEW_MODES.KEY_MOMENTS ? "Key moments" : "Full match";
+  const testText =
+    state.testSummary && typeof state.testSummary.passed === "number"
+      ? `${state.testSummary.passed}/${state.testSummary.total} passed`
+      : "Run npm test";
+
+  const lift = getHonestMetricSummary(state.metrics);
+  const mb = state.metrics?.modelB;
+  const metricLine = mb
+    ? `Log-loss ${mb.testLogLoss.toFixed(5)} vs phase-only ${mb.baselineLogLoss.toFixed(5)} (${lift.relativeImprovementPct >= 0 ? "+" : ""}${lift.relativeImprovementPct.toFixed(2)}% relative)`
+    : "Not fitted yet";
+
+  let ablationHtml = "";
+  if (mb?.ablation?.length) {
+    const abRows = mb.ablation
+      .map(
+        (r) =>
+          `<tr><td>${r.label}</td><td>${r.testLogLoss.toFixed(5)}</td><td>${r.relativeLiftPct >= 0 ? "+" : ""}${r.relativeLiftPct.toFixed(2)}%</td><td>${r.id === "phase_only" ? "Baseline" : r.helpsOnHoldout ? "Small gain" : "No gain"}</td></tr>`
+      )
+      .join("");
+    ablationHtml = `
+      <div class="data-table-wrap">
+        <table class="data-table">
+          <thead><tr><th>Hold-out ablation (n=${mb.testDecisions})</th><th>Log-loss</th><th>Lift</th><th>Note</th></tr></thead>
+          <tbody>${abRows}</tbody>
+        </table>
+      </div>
     `;
-  } else {
-    el("outcomeBody").textContent = `Actual over recorded (${summary.actualRuns} runs, ${summary.actualWickets} wickets). Counterfactual Monte Carlo simulation activates in Tier 3.`;
-    el("outcomeRanges").classList.add("hidden");
   }
+
+  let calHtml = "";
+  if (mb?.calibration?.length) {
+    const calRows = mb.calibration
+      .map((b) => {
+        const cls = b.flagOver5pp ? ' class="row-flagged"' : "";
+        const flagText = b.flagOver5pp ? `Yes (${b.diffPctPts >= 0 ? "+" : ""}${b.diffPctPts}pp)` : "No";
+        return `<tr${cls}><td>${b.binLabel}</td><td>${b.count}</td><td>${(b.meanPred * 100).toFixed(1)}%</td><td>${(b.actualRate * 100).toFixed(1)}%</td><td>${flagText}</td></tr>`;
+      })
+      .join("");
+    calHtml = `
+      <div class="data-table-wrap">
+        <table class="data-table">
+          <thead><tr><th>Pred P(spin)</th><th>N</th><th>Pred</th><th>Actual</th><th>&gt;5pp diff</th></tr></thead>
+          <tbody>${calRows}</tbody>
+        </table>
+      </div>
+    `;
+  }
+
+  return `
+    <div class="how-grid">
+      <div class="how-item"><span class="how-k">Viewing mode</span><span class="how-v">${modeLabel}</span></div>
+      <div class="how-item"><span class="how-k">Active weights</span><span class="how-v">${wLabel}</span></div>
+      <div class="how-item"><span class="how-k">Explanation source</span><span id="howExplainSource" class="how-v">${state.lastExplanationSource}</span></div>
+      <div class="how-item"><span class="how-k">Tests passed</span><span class="how-v">${testText}</span></div>
+      <div class="how-item" style="grid-column: span 2;"><span class="how-k">Hold-out metric</span><span class="how-v">${metricLine}</span></div>
+    </div>
+    <div class="lift-note">${lift.headline}</div>
+    ${ablationHtml}
+    ${calHtml}
+    <div class="how-notes">
+      <p><strong>Code decides, LLM only phrases:</strong> Model weights compute every number and allowed reason ID; the validator rejects any unallowed number, name, jargon, banned cause, or future leak.</p>
+      <p><strong>Provenance &amp; tags:</strong> Model weights are <em>from data</em> (<code>ritesh-ojha/IPL-DATASET</code>, MIT License, upstream origin unconfirmed). Demo match, field shuffles, conditions, and player form chips are <em>scripted for the demo</em>. Dew/wind rules are <em>assumptions, not fitted</em>.</p>
+    </div>
+  `;
 }
 
 function renderSystemPanel() {
-  const fitted = Boolean(state.activeWeights?.fitted) && Number(state.activeWeights?.fittedOnBalls) > 0;
-  const wLabel = fitted
-    ? `fitted on ${Number(state.activeWeights.fittedOnBalls).toLocaleString("en-US")} balls`
-    : "demo assumptions";
-  el("howWeightsSource").textContent = wLabel;
-
-  if (state.testSummary && typeof state.testSummary.passed === "number") {
-    el("howTestsPassed").textContent = `${state.testSummary.passed}/${state.testSummary.total} passed`;
-  } else {
-    el("howTestsPassed").textContent = "Run npm test";
-  }
-
-  if (state.metrics && state.metrics.modelB) {
-    const mb = state.metrics.modelB;
-    el("howHoldoutMetrics").textContent =
-      `Log-loss ${mb.testLogLoss.toFixed(4)} vs phase baseline ${mb.baselineLogLoss.toFixed(4)} (train ${mb.trainDecisions}, test ${mb.testDecisions})`;
-
-    if (Array.isArray(mb.calibration) && mb.calibration.length > 0) {
-      const rows = mb.calibration
-        .map(
-          (b) =>
-            `<tr><td>${b.binLabel}</td><td>${b.count}</td><td>${(b.meanPred * 100).toFixed(1)}%</td><td>${(b.actualRate * 100).toFixed(1)}%</td></tr>`
-        )
-        .join("");
-      el("calibrationBox").classList.remove("hidden");
-      el("calibrationBox").innerHTML = `
-        <table class="calibration-table">
-          <thead><tr><th>Pred P(spin) bin</th><th>N</th><th>Mean pred</th><th>Actual spin</th></tr></thead>
-          <tbody>${rows}</tbody>
-        </table>
-      `;
-    }
-  } else {
-    el("howHoldoutMetrics").textContent = "Not fitted yet (Tier 1 demo assumptions active)";
-  }
+  const html = buildHowPanelHtml();
+  const mobileBody = el("howPanelBody");
+  const desktopBody = el("desktopHowBody");
+  if (mobileBody) mobileBody.innerHTML = html;
+  if (desktopBody) desktopBody.innerHTML = html;
 }
 
 init();
