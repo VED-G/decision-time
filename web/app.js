@@ -741,7 +741,7 @@ function renderHowScreen() {
     <article class="card how-notes">
       <h2 class="how-card-title" style="color:var(--text);">Data credits &amp; attribution</h2>
       <p>Dataset: <code>ritesh-ojha/IPL-DATASET</code> (MIT License, Copyright &copy; 2022 Ritesh Ojha). Upstream origin is not stated in its README and remains unconfirmed.</p>
-      <p>Built with AI assistance using Google Antigravity (Gemini).</p>
+      <p>Decision Time — built with AI assistance using Google Antigravity (Gemini).</p>
     </article>
   `;
 }

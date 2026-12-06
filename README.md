@@ -1,10 +1,14 @@
-# Why Did He Do That?
+# Decision Time
 
-A mobile-first T20 live-match explainer for casual cricket fans. During a simulated T20 chase, the app explains why the fielding captain likely chose **pace vs. spin** for each mid-innings bowling change at the fan's chosen depth (**Newbie** / **Regular** / **Nerd**) and language (**English** / **Hinglish**), and evaluates each completed over against a seeded Monte Carlo counterfactual with honest uncertainty.
+**Decision Time: why the captain made the call.** A mobile-first T20 live-match explainer for casual cricket fans. During a simulated T20 chase, it uses three AI components to explain why the fielding captain likely chose **pace vs. spin** at each mid-innings bowling change at the fan's chosen depth (**Newbie** / **Regular** / **Nerd**) and language (**English** / **Hinglish**):
+
+1. **A fitted model** (`Model B`, logistic regression) that ranks likely pace-vs-spin reasons from centered linear feature contributions.
+2. **A seeded simulation** (`Model A` + `2,000` counterfactual overs) that judges the move against alternatives with honest percentile ranges.
+3. **Groq/Gemini LLMs** that paraphrase/explain the already-chosen decision in plain language.
 
 **Live demo:** `<LIVE_URL>`
 
-**Core principle:** *Code decides, the LLM only phrases.* Every probability, factor share, number, player name, and outcome range is computed deterministically in JavaScript. Pre-generated validated explanations ([`web/data/pregenerated.json`](web/data/pregenerated.json)) are served first (`pre-generated (Groq)`), live `/api/explain` paraphrase calls (`live (Groq)` / `live (Gemini)`) run only for missing entries, and deterministic templates (`template`) act as the final fallback.
+**Core principle:** *Code decides, the LLM only phrases.* Every probability, factor share, number, player name, and outcome range is computed deterministically in JavaScript, and every LLM reply must pass the strict client/server validator before display. Pre-generated validated explanations ([`web/data/pregenerated.json`](web/data/pregenerated.json)) are served first (`pre-generated (Groq)`), live `/api/explain` paraphrase calls (`live (Groq)` / `live (Gemini)`) run only for missing entries, and deterministic gender-neutral templates (`template`) act as the final fallback.
 
 ---
 

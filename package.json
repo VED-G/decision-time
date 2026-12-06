@@ -1,5 +1,5 @@
 {
-  "name": "why-did-he-do-that",
+  "name": "decision-time",
   "version": "1.0.0",
   "description": "Live-match cricket captain decision explainer with code-first reasoning and strict LLM fact validation.",
   "type": "module",
