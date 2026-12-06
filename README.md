@@ -48,7 +48,7 @@
 ### Start the App
 ```bash
 # Optional: copy .env.example to .env and add GROQ_API_KEY / GEMINI_API_KEY
-# Without keys, pre-generated explanations (29 entries) and templates work offline.
+# Without keys, pre-generated explanations (49 entries) and templates work offline.
 npm test
 npm run dev
 ```

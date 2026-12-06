@@ -14,6 +14,7 @@ import { buildMatchTimeline } from "../web/engine/match_state.js";
 import { scoreReasons } from "../web/engine/reasons.js";
 import { buildFacts } from "../web/engine/facts.js";
 import { validateExplanation } from "../web/engine/validator.js";
+import { renderTemplate } from "../web/engine/templates.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, "..");
@@ -35,6 +36,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 async function main() {
   const regenInvalid = process.argv.includes("--regen-invalid");
+  const fillMissing = process.argv.includes("--fill-missing");
   const match = JSON.parse(fs.readFileSync(path.join(ROOT, "web/data/demo_match.json"), "utf8"));
   const fitted = JSON.parse(fs.readFileSync(path.join(ROOT, "web/data/coefficients.json"), "utf8"));
   const fallback = JSON.parse(fs.readFileSync(path.join(ROOT, "web/data/fallback_weights.json"), "utf8"));
@@ -61,7 +63,7 @@ async function main() {
 
   let entries = {};
   let removedKeys = [];
-  if (regenInvalid && fs.existsSync(outPath)) {
+  if ((regenInvalid || fillMissing) && fs.existsSync(outPath)) {
     const existing = JSON.parse(fs.readFileSync(outPath, "utf8"));
     for (const [key, entry] of Object.entries(existing.entries || {})) {
       const slot = factsByKey.get(key);
@@ -72,7 +74,13 @@ async function main() {
       const v = validateExplanation(
         { text: entry.text, reasons_used: entry.reasonsUsed },
         slot.facts,
-        { level: slot.level, requireReasonsUsed: true }
+        {
+          level: slot.level,
+          language: slot.language,
+          llmMode: "paraphrase",
+          baselineText: renderTemplate(slot.facts, slot.level, slot.language),
+          requireReasonsUsed: true,
+        }
       );
       if (v.ok) {
         entries[key] = entry;
@@ -83,7 +91,8 @@ async function main() {
     console.log(`Removed ${removedKeys.length} invalid/gendered entries:`, removedKeys);
   }
 
-  const targetKeys = regenInvalid ? removedKeys : Array.from(factsByKey.keys());
+  const missingKeys = Array.from(factsByKey.keys()).filter((k) => !entries[k]);
+  const targetKeys = fillMissing ? missingKeys : regenInvalid ? removedKeys : Array.from(factsByKey.keys());
   const counts = { groq: 0, gemini: 0, skippedTemplate: 0, rejected: 0 };
 
   for (const key of targetKeys) {
@@ -115,7 +124,13 @@ async function main() {
       const v = validateExplanation(
         { text: body.text, reasons_used: body.reasonsUsed },
         facts,
-        { level, requireReasonsUsed: true }
+        {
+          level,
+          language,
+          llmMode: "paraphrase",
+          baselineText: renderTemplate(facts, level, language),
+          requireReasonsUsed: true,
+        }
       );
       if (v.ok) {
         entries[key] = {
@@ -133,7 +148,7 @@ async function main() {
       counts.skippedTemplate += 1;
     }
 
-    await sleep(600);
+    await sleep(1100);
   }
 
   const totalCounts = { groq: 0, gemini: 0, totalSlots: factsByKey.size, removedInvalid: removedKeys.length, ...counts };
