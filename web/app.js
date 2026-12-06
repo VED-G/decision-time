@@ -4,6 +4,7 @@ import { buildFacts } from "./engine/facts.js";
 import { validateExplanation } from "./engine/validator.js";
 import { renderFieldShuffleText, renderTemplate } from "./engine/templates.js";
 import { evaluateOverDecision } from "./engine/sim.js";
+import { getReasonLabel } from "./engine/config.js";
 import {
   VIEW_MODES,
   createInitialViewState,
@@ -218,11 +219,14 @@ function renderConditionChips(snap) {
     chips.push(`Dew: ${cond.dew} (scripted)`);
     chips.push(`Wind: ${cond.wind} (scripted)`);
   }
+  if (state.timeline.matchMeta.venueTendency) {
+    chips.push("Venue tendency (fitted weights, scripted inputs)");
+  }
   if (snap.strikerRecentSr !== null && snap.strikerRecentSr !== undefined) {
-    chips.push(`${snap.striker} SR ${snap.strikerRecentSr} (scripted)`);
+    chips.push(`${snap.striker} SR ${snap.strikerRecentSr} (fitted weights, scripted inputs)`);
   }
   if (snap.bowlerRecentEcon !== null && snap.bowlerRecentEcon !== undefined) {
-    chips.push(`${snap.bowler} econ ${snap.bowlerRecentEcon} (scripted)`);
+    chips.push(`${snap.bowler} econ ${snap.bowlerRecentEcon} (fitted weights, scripted inputs)`);
   }
   const container = el("conditionsChips");
   container.innerHTML = "";
@@ -302,7 +306,10 @@ async function renderDecision(decision) {
     return;
   }
 
-  const reasonResult = scoreReasons(decision, state.activeWeights, state.fallbackWeights);
+  const reasonResult = scoreReasons(decision, state.activeWeights, state.fallbackWeights, {
+    level: state.level,
+    language: state.language,
+  });
   const facts = buildFacts(decision, reasonResult, state.timeline.matchMeta);
   state.currentDecision = decision;
   state.currentFacts = facts;
@@ -319,21 +326,35 @@ async function renderDecision(decision) {
   el("weightsBadge").textContent = `Weights: ${reasonResult.weightsSource}`;
   el("decisionHeadline").textContent = `Over ${decision.over}: ${state.timeline.matchMeta.captain} brings on ${decision.bowler} (${decision.bowlerStyleLabel})`;
 
-  el("whySection").classList.remove("hidden");
-  el("topReasonLabel").textContent = reasonResult.topReason.label;
-  const pct = Math.round(reasonResult.modelShare * 100);
-  el("confidenceBarFill").style.width = `${pct}%`;
-  el("confidenceBarTrack").setAttribute("aria-valuenow", String(pct));
-  el("topReasonPct").textContent = `${pct}%`;
-
-  if (reasonResult.mostlySingleFactor) {
-    el("mostlySingleNote").classList.remove("hidden");
+  if (reasonResult.typicalChoiceOnly) {
+    el("whySection").classList.remove("hidden");
+    el("topReasonLabel").textContent = "A typical choice here";
+    el("confidenceBarFill").style.width = "0%";
+    el("confidenceBarTrack").setAttribute("aria-valuenow", "0");
+    el("topReasonPct").textContent = "No factor strongly favoured this type over average";
+    el("mostlySingleNote").classList.add("hidden");
     el("alternativesBlock").classList.add("hidden");
   } else {
-    el("mostlySingleNote").classList.add("hidden");
-    const alt = reasonResult.shownAlternatives[0];
-    el("alternativesBlock").classList.remove("hidden");
-    el("alternativeItem").textContent = `${alt.label} (${alt.pct}%)`;
+    el("whySection").classList.remove("hidden");
+    el("topReasonLabel").textContent = getReasonLabel(
+      reasonResult.topReason.id,
+      state.level,
+      state.language
+    );
+    const pct = Math.round(reasonResult.modelShare * 100);
+    el("confidenceBarFill").style.width = `${pct}%`;
+    el("confidenceBarTrack").setAttribute("aria-valuenow", String(pct));
+    el("topReasonPct").textContent = `${pct}%`;
+
+    if (reasonResult.mostlySingleFactor) {
+      el("mostlySingleNote").classList.remove("hidden");
+      el("alternativesBlock").classList.add("hidden");
+    } else {
+      el("mostlySingleNote").classList.add("hidden");
+      const alt = reasonResult.shownAlternatives[0];
+      el("alternativesBlock").classList.remove("hidden");
+      el("alternativeItem").textContent = `${getReasonLabel(alt.id, state.level, state.language)} (${alt.pct}%)`;
+    }
   }
 
   if (reasonResult.domainRules && reasonResult.domainRules.length > 0) {
@@ -411,9 +432,7 @@ function refreshCurrentDecisionText() {
     el("explanationText").textContent = renderFieldShuffleText(state.currentDecision, state.language);
     return;
   }
-  if (state.currentFacts) {
-    fetchAndShowExplanation(state.currentFacts);
-  }
+  renderDecision(state.currentDecision);
 }
 
 function handleTryToBreakIt() {
@@ -463,21 +482,25 @@ function buildHowPanelHtml() {
   const lift = getHonestMetricSummary(state.metrics);
   const mb = state.metrics?.modelB;
   const metricLine = mb
-    ? `Log-loss ${mb.testLogLoss.toFixed(5)} vs phase-only ${mb.baselineLogLoss.toFixed(5)} (${lift.relativeImprovementPct >= 0 ? "+" : ""}${lift.relativeImprovementPct.toFixed(2)}% relative)`
+    ? `Log-loss ${mb.testLogLoss.toFixed(5)} vs phase-only ${mb.baselineLogLoss.toFixed(5)} (${lift.relativeImprovementPct >= 0 ? "+" : ""}${lift.relativeImprovementPct.toFixed(2)}% relative) • Acc ${(mb.testAccuracy * 100).toFixed(1)}% vs always-pace ${(mb.alwaysPaceAccuracy * 100).toFixed(1)}%`
     : "Not fitted yet";
 
   let ablationHtml = "";
   if (mb?.ablation?.length) {
     const abRows = mb.ablation
-      .map(
-        (r) =>
-          `<tr><td>${r.label}</td><td>${r.testLogLoss.toFixed(5)}</td><td>${r.relativeLiftPct >= 0 ? "+" : ""}${r.relativeLiftPct.toFixed(2)}%</td><td>${r.id === "phase_only" ? "Baseline" : r.helpsOnHoldout ? "Small gain" : "No gain"}</td></tr>`
-      )
+      .map((r) => {
+        const ciText =
+          r.id === "phase_only"
+            ? "Baseline"
+            : `[${r.ci95Low >= 0 ? "+" : ""}${r.ci95Low.toFixed(4)}, ${r.ci95High >= 0 ? "+" : ""}${r.ci95High.toFixed(4)}]`;
+        const exclText = r.id === "phase_only" ? "—" : r.ciExcludesZero ? "Yes" : "No";
+        return `<tr><td>${r.label}</td><td>${r.testLogLoss.toFixed(5)}</td><td>${(r.testAccuracy * 100).toFixed(1)}%</td><td>${ciText}</td><td>${exclText}</td></tr>`;
+      })
       .join("");
     ablationHtml = `
       <div class="data-table-wrap">
         <table class="data-table">
-          <thead><tr><th>Hold-out ablation (n=${mb.testDecisions})</th><th>Log-loss</th><th>Lift</th><th>Note</th></tr></thead>
+          <thead><tr><th>Ablation (n=${mb.testDecisions})</th><th>Log-loss</th><th>Acc</th><th>95% CI vs phase</th><th>CI excl. 0</th></tr></thead>
           <tbody>${abRows}</tbody>
         </table>
       </div>
@@ -493,12 +516,17 @@ function buildHowPanelHtml() {
         return `<tr${cls}><td>${b.binLabel}</td><td>${b.count}</td><td>${(b.meanPred * 100).toFixed(1)}%</td><td>${(b.actualRate * 100).toFixed(1)}%</td><td>${flagText}</td></tr>`;
       })
       .join("");
+    const omittedNote =
+      mb.calibrationOmittedSmallBins > 0
+        ? `<div class="adv-hint">Calibration bins with &lt; ${mb.calibrationMinBinCount || 30} samples (${mb.calibrationOmittedSmallBins} bin) are hidden.</div>`
+        : "";
     calHtml = `
       <div class="data-table-wrap">
         <table class="data-table">
           <thead><tr><th>Pred P(spin)</th><th>N</th><th>Pred</th><th>Actual</th><th>&gt;5pp diff</th></tr></thead>
           <tbody>${calRows}</tbody>
         </table>
+        ${omittedNote}
       </div>
     `;
   }
@@ -515,8 +543,9 @@ function buildHowPanelHtml() {
     ${ablationHtml}
     ${calHtml}
     <div class="how-notes">
-      <p><strong>Code decides, LLM only phrases:</strong> Model weights compute every number and allowed reason ID; the validator rejects any unallowed number, name, jargon, banned cause, or future leak.</p>
-      <p><strong>Provenance &amp; tags:</strong> Model weights are <em>from data</em> (<code>ritesh-ojha/IPL-DATASET</code>, MIT License, upstream origin unconfirmed). Demo match, field shuffles, conditions, and player form chips are <em>scripted for the demo</em>. Dew/wind rules are <em>assumptions, not fitted</em>.</p>
+      <p><strong>Scope of the model:</strong> The model explains <strong>pace vs spin type, not the specific bowler</strong>.</p>
+      <p><strong>Code decides, LLM only phrases:</strong> Default paraphrase mode gently rewrites a pre-validated template. The validator checks causal hooks, banned phrases, word caps, and allow-lists.</p>
+      <p><strong>Provenance &amp; tags:</strong> Model weights are <em>from data</em> (<code>ritesh-ojha/IPL-DATASET</code>, MIT License, upstream origin unconfirmed). Venue &amp; form demo chips use <em>fitted weights, scripted inputs</em>. Match events, field shuffles, and dew/wind conditions are <em>scripted for the demo</em>; dew/wind rules are <em>assumptions, not fitted</em>.</p>
     </div>
   `;
 }

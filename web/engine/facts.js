@@ -1,7 +1,10 @@
 /**
  * Builds the strict allow-listed facts payload for a decision.
- * Every number, name, reason ID, and label allowed in LLM explanations comes from here.
+ * Fixed cricket constants come from CRICKET_CONSTANTS in config.js;
+ * every other number, name, and reason ID is strictly fact-based.
  */
+
+import { CRICKET_CONSTANTS } from "./config.js";
 
 export function buildFacts(decision, reasonResult, matchMeta = {}) {
   const over = Number(decision.over);
@@ -10,18 +13,19 @@ export function buildFacts(decision, reasonResult, matchMeta = {}) {
   const reqRate1 = Number(reqRateNum.toFixed(1));
   const reqRate2 = Number(reqRateNum.toFixed(2));
 
-  const topReasonPct = Math.round(reasonResult.topReason.probability * 100);
+  const typicalChoiceOnly = Boolean(reasonResult.typicalChoiceOnly || !reasonResult.topReason);
+  const topReasonPct = typicalChoiceOnly ? null : Math.round(reasonResult.topReason.share * 100);
   const choiceProbPct = Math.round(reasonResult.choiceProb * 100);
   const shownAlts = (reasonResult.shownAlternatives || []).map((a) => ({
     id: a.id,
     label: a.label,
-    pct: Math.round(a.probability * 100),
+    pct: Math.round(a.share * 100),
   }));
 
   const domainRules = reasonResult.domainRules || [];
   const allowedReasonIds = Array.from(
     new Set([
-      reasonResult.topReason.id,
+      ...(reasonResult.topReason ? [reasonResult.topReason.id] : []),
       ...shownAlts.map((a) => a.id),
       ...domainRules.map((r) => r.id),
     ])
@@ -42,6 +46,7 @@ export function buildFacts(decision, reasonResult, matchMeta = {}) {
   );
 
   const rawNumbers = [
+    ...CRICKET_CONSTANTS,
     over,
     prevOver,
     decision.innings,
@@ -57,9 +62,6 @@ export function buildFacts(decision, reasonResult, matchMeta = {}) {
     decision.strikerBalls,
     decision.bowlerOversAlreadyBowled,
     decision.bowlerQuotaRemaining,
-    4, // T20 4-over bowler limit
-    6, // First 6 overs (powerplay)
-    5, // Last 5 overs (death)
     decision.prevOverRuns,
     decision.prevOverBoundaries,
     topReasonPct,
@@ -115,8 +117,9 @@ export function buildFacts(decision, reasonResult, matchMeta = {}) {
     prevOverRuns: Number(decision.prevOverRuns ?? 0),
     prevOverBoundaries: Number(decision.prevOverBoundaries ?? 0),
     prevOverBowler: decision.prevOverBowler || null,
-    topReasonId: reasonResult.topReason.id,
-    topReasonLabel: reasonResult.topReason.label,
+    typicalChoiceOnly,
+    topReasonId: reasonResult.topReason?.id || null,
+    topReasonLabel: reasonResult.topReason?.label || "A typical choice here",
     topReasonPct,
     choiceProbPct,
     alternatives: shownAlts,

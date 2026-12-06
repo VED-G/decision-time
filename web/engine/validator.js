@@ -2,40 +2,46 @@
  * Strict output validator for LLM explanations.
  * Enforces:
  *  - reasons_used subset of facts.allowedReasonIds (when provided or required)
- *  - word and sentence caps per fan level (newbie ~30, regular ~45, nerd ~70)
- *  - no technical jargon at newbie/regular ("phase", "quota", "weight", "probability", "model", "matchup")
- *  - no banned invented causes in English or Hinglish (e.g. "manage pressure", "break the partnership")
+ *  - causal-clause keyword hook check against allowedReasonIds (English & Hinglish)
+ *  - banned invented-cause phrase list (including word-order variants)
+ *  - word and sentence caps per fan level
+ *  - no technical jargon at newbie/regular
  *  - hedging required for inferences
  *  - strict number & entity allow-lists and future-leakage guards
  */
 
-export const LEVEL_CAPS = {
-  newbie: { maxWords: 32, maxSentences: 2 },
-  regular: { maxWords: 48, maxSentences: 3 },
-  nerd: { maxWords: 75, maxSentences: 4 },
-};
+import { LEVEL_CAPS, REASON_HOOKS } from "./config.js";
+
+export { LEVEL_CAPS };
 
 const JARGON_REGEX = /\b(phases?|quotas?|weights?|probabilit(?:y|ies)|models?|matchups?)\b/i;
 
 const BANNED_CAUSE_PATTERNS = [
-  /\bmanage\s+(?:the\s+)?pressure\b/i,
+  /\bmanage\s+(?:the\s+|his\s+)?pressure\b/i,
+  /\bpressure\s+(?:ko\s+|par\s+)?manage\b/i,
   /\bbuild(?:ing)?\s+pressure\b/i,
   /\bcreate\s+pressure\b/i,
   /\bput\s+pressure\b/i,
   /\bunder\s+pressure\b/i,
   /\bbreak\s+(?:the|this)\s+partnership\b/i,
-  /\bpartnership\s+tod(?:ne|na)\b/i,
+  /\bpartnership\s+(?:ko\s+)?tod(?:ne|na)\b/i,
   /\bsajhedari\s+tod\b/i,
-  /\bpressure\s+manage\b/i,
   /\bpressure\s+bana(?:ne|na)\b/i,
   /\bpressure\s+daal(?:ne|na)\b/i,
   /\bdabav\s+(?:bana|daal)\b/i,
+  /\brattle\s+(?:the\s+)?batters?\b/i,
+  /\btie\s+(?:him|her|them|the\s+batters?)\s+down\b/i,
+  /\bsurprise\s+karne\b/i,
+  /\bcaptain\s+ne\s+surprise\b/i,
   /\bgut\s+feel(?:ing)?\b/i,
   /\bcaptain(?:'s)?\s+(?:instinct|hunch|mind|gut)\b/i,
   /\bmental\s+edge\b/i,
   /\bpsychological\b/i,
   /\bwanted\s+to\s+confuse\b/i,
 ];
+
+const CAUSAL_CLAUSE_REGEX =
+  /\bbecause\b|\bsince\b|\bdue\s+to\b|(?:,\s*|\s+)so\b(?!\s+(?:far|much|many|few)\b)|\bin\s+order\s+to\b|\bto\s+(?:get|take|break|manage|rattle|tie|build|create|control|stop|check|force|challenge|surprise|keep|slow|dry|restrict|attack|defend|counter|exploit|save|give|try|bring|bowl|force)\b|\bisliye\b|\bkyunki\b|\bke\s+liye\b|\btaaki\b/i;
 
 const HEDGE_PATTERNS = [
   /\blikely\b/i,
@@ -84,7 +90,8 @@ const SAFE_CAPITALIZED_WORDS = new Set([
   "Though", "Yet", "So", "Or", "And", "But", "If", "No", "Not",
   "One", "Two", "Three", "Four", "Five", "Six", "A", "An", "Fast", "Slow",
   "First", "Last", "Stage", "Ground", "Dew", "Wind", "Form", "Recent",
-  "Early", "Late", "Fresh", "Settled", "Boundaries", "Boundary",
+  "Early", "Late", "Fresh", "Settled", "Boundaries", "Boundary", "Typical",
+  "Each", "Rolling", "Average", "Innings", "Secondary",
 ]);
 
 function isNumberAllowed(numStr, facts) {
@@ -105,12 +112,10 @@ function escapeRegex(str) {
 }
 
 function countWords(text) {
-  const tokens = text.trim().split(/\s+/).filter(Boolean);
-  return tokens.length;
+  return text.trim().split(/\s+/).filter(Boolean).length;
 }
 
 function countSentences(text) {
-  // Strip decimal points inside numbers before counting sentence boundaries
   const noDecimals = text.replace(/\d+\.\d+/g, (m) => m.replace(".", "_"));
   const parts = noDecimals
     .split(/[.!?]+/)
@@ -119,10 +124,27 @@ function countSentences(text) {
   return parts.length;
 }
 
-/**
- * Normalize input that may be either a plain string, a JSON string
- * `{"text":"...","reasons_used":[...]}`, or a parsed object.
- */
+function splitSentences(text) {
+  const noDecimals = text.replace(/\d+\.\d+/g, (m) => m.replace(".", "_"));
+  return noDecimals
+    .split(/[.!?]+/)
+    .map((s) => s.replace(/(\d+)_(\d+)/g, "$1.$2").trim())
+    .filter(Boolean);
+}
+
+function sentenceHasAllowedHook(sentence, allowedReasonIds) {
+  const lower = sentence.toLowerCase();
+  for (const rid of allowedReasonIds) {
+    const hooks = REASON_HOOKS[rid] || [];
+    for (const kw of hooks) {
+      if (lower.includes(kw.toLowerCase())) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
 export function parseStructuredReply(input) {
   if (input && typeof input === "object" && !Array.isArray(input)) {
     return {
@@ -148,7 +170,7 @@ export function parseStructuredReply(input) {
           };
         }
       } catch {
-        // Fall through to plain text validation
+        // Fall through
       }
     }
     return { text: input, reasonsUsed: null, hadStructuredPayload: false };
@@ -158,7 +180,6 @@ export function parseStructuredReply(input) {
 
 /**
  * Validate LLM text (and optional reasons_used array) against computed facts and level rules.
- * Returns { ok: boolean, reason: string | null, text: string, reasonsUsed: string[] | null }.
  */
 export function validateExplanation(input, facts, options = {}) {
   const { level = null, requireReasonsUsed = false } = options;
@@ -172,17 +193,19 @@ export function validateExplanation(input, facts, options = {}) {
     return { ok: false, reason: "too_long", text: trimmed, reasonsUsed };
   }
 
+  const allowedIds = facts.allowedReasonIds || [facts.topReasonId].filter(Boolean);
+
   // 0. Check reasons_used subset against facts.allowedReasonIds
   if (requireReasonsUsed && (!Array.isArray(reasonsUsed) || reasonsUsed.length === 0)) {
     return { ok: false, reason: "missing_reasons_used", text: trimmed, reasonsUsed };
   }
   if (Array.isArray(reasonsUsed)) {
-    if (reasonsUsed.length === 0) {
+    if (reasonsUsed.length === 0 && !facts.typicalChoiceOnly) {
       return { ok: false, reason: "empty_reasons_used", text: trimmed, reasonsUsed };
     }
-    const allowedIds = new Set(facts.allowedReasonIds || [facts.topReasonId].filter(Boolean));
+    const allowedSet = new Set(allowedIds);
     for (const rid of reasonsUsed) {
-      if (typeof rid !== "string" || !allowedIds.has(rid)) {
+      if (typeof rid !== "string" || !allowedSet.has(rid)) {
         return { ok: false, reason: `unallowed_reason_id:${rid}`, text: trimmed, reasonsUsed };
       }
     }
@@ -209,7 +232,7 @@ export function validateExplanation(input, facts, options = {}) {
     }
   }
 
-  // 3. Banned invented-cause phrases (English & Hinglish)
+  // 3. Secondary banned invented-cause phrases (English & Hinglish, including word-order variants)
   for (const re of BANNED_CAUSE_PATTERNS) {
     const bm = trimmed.match(re);
     if (bm) {
@@ -290,6 +313,15 @@ export function validateExplanation(input, facts, options = {}) {
     const re = new RegExp(`\\b${escapeRegex(fp)}\\b`, "i");
     if (re.test(trimmed)) {
       return { ok: false, reason: `future_player:${fp}`, text: trimmed, reasonsUsed };
+    }
+  }
+
+  // 10. Causal-clause hook check: every causal clause must cite a keyword hook from allowedReasonIds
+  for (const sentence of splitSentences(trimmed)) {
+    if (CAUSAL_CLAUSE_REGEX.test(sentence)) {
+      if (!sentenceHasAllowedHook(sentence, allowedIds)) {
+        return { ok: false, reason: "causal_clause_unhooked", text: trimmed, reasonsUsed };
+      }
     }
   }
 

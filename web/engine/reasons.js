@@ -1,20 +1,11 @@
 /**
  * Pure JS reasoning module for captain bowling-change decisions.
- * Consumes pre-decision match state and active Model B weights (fitted or fallback).
+ * Uses centered linear contributions: contribution(f) = dir * w_f * (x_f - mean_f).
+ * Never uses Math.abs on weights, never attributes the intercept to any reason,
+ * and shows only reasons whose summed contribution pushes toward the chosen bowler type.
  */
 
-export const DEFAULT_ALTERNATIVE_MIN_SHARE = 0.2;
-export const DEFAULT_DOMINANT_SHARE_THRESHOLD = 0.6;
-
-export const REASON_CATALOG = {
-  matchup: { id: "matchup", label: "Left/right batter matchup" },
-  phase: { id: "phase", label: "Stage of the innings" },
-  quota: { id: "quota", label: "4-over bowler limit" },
-  recent_boundaries: { id: "recent_boundaries", label: "Boundaries in the last over" },
-  set_batter: { id: "set_batter", label: "Settled batter & wickets" },
-  venue: { id: "venue", label: "Ground spin tendency" },
-  form: { id: "form", label: "Recent match form" },
-};
+import { REASON_THRESHOLDS, getReasonLabel } from "./config.js";
 
 const CORE_FEATURE_KEYS = [
   "phase_middle",
@@ -93,19 +84,6 @@ function sigmoid(z) {
   return 1 / (1 + Math.exp(-z));
 }
 
-function softmax(scores, temperature = 1.0) {
-  const t = temperature > 0 ? temperature : 1.0;
-  const scaled = scores.map((s) => s / t);
-  const maxS = Math.max(...scaled);
-  const exps = scaled.map((s) => Math.exp(s - maxS));
-  const sum = exps.reduce((a, b) => a + b, 0);
-  return exps.map((e) => e / sum);
-}
-
-/**
- * Evaluate non-fitted domain assumptions (dew and wind) separately from Model B weights.
- * Never mixed into fitted factor shares.
- */
 export function evaluateDomainRules(state) {
   const rules = [];
   const dew = state.conditions?.dew;
@@ -149,11 +127,12 @@ export function formatWeightsSource(weights) {
 }
 
 /**
- * Score candidate reasons from active Model B weights.
- * Returns topReason, shownAlternatives (at most 1 if >= threshold),
- * mostlySingleFactor flag, and separate domainRules.
+ * Score candidate reasons strictly using signed centered linear contributions:
+ *   contribution(f) = dir * weight(f) * (value(f) - trainingMean(f))
+ * Returns only positive-supporting reasons normalized to sum to 100%,
+ * or typicalChoiceOnly=true when no factor is meaningfully positive.
  */
-export function scoreReasons(state, activeWeights, fallbackWeights = null) {
+export function scoreReasons(state, activeWeights, fallbackWeights = null, options = {}) {
   let weights = activeWeights;
   if (!isValidWeights(weights)) {
     if (fallbackWeights && isValidWeights(fallbackWeights)) {
@@ -163,10 +142,15 @@ export function scoreReasons(state, activeWeights, fallbackWeights = null) {
     }
   }
 
+  const level = options.level || "regular";
+  const language = options.language || "en";
+
   const mb = weights.modelB;
   const x = extractFeatures(state);
   const w = mb.features;
+  const means = mb.featureMeans || {};
 
+  // Model B prediction (includes intercept, which is NEVER attributed to any reason)
   let logitSpin = mb.intercept;
   for (const key of [...CORE_FEATURE_KEYS, ...OPTIONAL_FEATURE_KEYS]) {
     if (typeof w[key] === "number" && Number.isFinite(w[key])) {
@@ -178,121 +162,110 @@ export function scoreReasons(state, activeWeights, fallbackWeights = null) {
   const choiceProb = chosenType === "spin" ? pSpin : 1 - pSpin;
   const dir = chosenType === "spin" ? 1 : -1;
 
-  // Stage of the innings: powerplay uses intercept; middle/death use intercept + phase delta.
-  const phaseActive = true;
-  let phaseLogit = mb.intercept;
-  if (x.phase_middle > 0) {
-    phaseLogit = mb.intercept + w.phase_middle * x.phase_middle;
-  } else if (x.phase_death > 0) {
-    phaseLogit = mb.intercept + w.phase_death * x.phase_death;
-  }
-  const phaseContrib = dir * phaseLogit;
+  const contrib = (key) => {
+    const weight = w[key];
+    if (typeof weight !== "number" || !Number.isFinite(weight)) return 0;
+    const mu = typeof means[key] === "number" && Number.isFinite(means[key]) ? means[key] : 0;
+    return dir * weight * (x[key] - mu);
+  };
 
-  const matchupActive = x.striker_lhb > 0;
-  const matchupContrib = matchupActive ? dir * w.striker_lhb * x.striker_lhb : 0;
+  const groups = mb.reasonFeatureGroups || {
+    phase: ["phase_middle", "phase_death"],
+    matchup: ["striker_lhb"],
+    quota: ["quota_spin_avail_diff"],
+    recent_boundaries: ["prev_over_runs_high", "prev_over_boundaries"],
+    set_batter: ["set_batter_score", "wickets_down"],
+    venue: ["venue_spin_share_diff", "venue_spin_econ_diff"],
+    form: ["avail_spin_vs_pace_econ_diff", "batter_recent_sr_diff"],
+  };
 
-  const exhaustedCount = Number(state.sameTypeExhaustedCount ?? 0);
-  const quotaPressure =
-    Boolean(state.prevSameTypeMaxed) ||
-    exhaustedCount > 0 ||
-    Math.abs(x.quota_spin_avail_diff) >= 0.25;
-  const quotaContrib = quotaPressure
-    ? Math.max(
-        0.25,
-        Math.abs(w.quota_spin_avail_diff) *
-          (Math.abs(x.quota_spin_avail_diff) + (state.prevSameTypeMaxed ? 0.5 : 0) + exhaustedCount * 0.25)
-      )
-    : 0;
-
-  const recentActive =
-    state.over > 1 &&
-    (Number(state.prevOverRuns ?? 0) >= 10 || Number(state.prevOverBoundaries ?? 0) >= 2);
-  const recentContrib = recentActive
-    ? Math.abs(w.prev_over_runs_high) * x.prev_over_runs_high +
-      Math.abs(w.prev_over_boundaries) * x.prev_over_boundaries
-    : 0;
-
-  const setBatterActive = Number(state.strikerBalls ?? 0) >= 15 || Number(state.strikerRuns ?? 0) >= 22;
-  const setBatterContrib = setBatterActive
-    ? Math.abs(w.set_batter_score) * x.set_batter_score + Math.abs(w.wickets_down) * x.wickets_down
-    : 0;
-
-  const rawList = [
-    { id: "phase", active: phaseActive, contrib: phaseContrib },
-    { id: "matchup", active: matchupActive, contrib: matchupContrib },
-    { id: "quota", active: quotaPressure, contrib: quotaContrib },
-    { id: "recent_boundaries", active: recentActive, contrib: recentContrib },
-    { id: "set_batter", active: setBatterActive, contrib: setBatterContrib },
-  ];
-
-  // Optional fitted venue & form reasons (included only when data & signal exist)
-  if (state.hasVenueData && typeof w.venue_spin_share_diff === "number") {
-    const vc =
-      dir *
-      (w.venue_spin_share_diff * x.venue_spin_share_diff +
-        (w.venue_spin_econ_diff ?? 0) * x.venue_spin_econ_diff);
-    const vActive = Math.abs(x.venue_spin_share_diff) >= 0.015 || Math.abs(x.venue_spin_econ_diff) >= 0.1;
-    rawList.push({ id: "venue", active: vActive, contrib: vc });
-  }
-
-  if (state.hasFormData && typeof w.avail_spin_vs_pace_econ_diff === "number") {
-    const fc =
-      dir *
-      (w.avail_spin_vs_pace_econ_diff * x.avail_spin_vs_pace_econ_diff +
-        (w.batter_recent_sr_diff ?? 0) * x.batter_recent_sr_diff);
-    const fActive =
-      Math.abs(x.avail_spin_vs_pace_econ_diff) >= 0.15 || Math.abs(x.batter_recent_sr_diff) >= 0.25;
-    rawList.push({ id: "form", active: fActive, contrib: fc });
-  }
-
-  const scores = rawList.map((r) => (r.active ? Math.max(0.05, r.contrib) : -1.5));
-  const probs = softmax(scores, mb.temperature ?? 1.0);
-
-  const ranked = rawList
-    .map((r, idx) => ({
-      id: r.id,
-      label: REASON_CATALOG[r.id].label,
-      active: r.active,
-      score: Number(scores[idx].toFixed(4)),
-      probability: probs[idx],
-      pct: Math.round(probs[idx] * 100),
-    }))
-    .sort((a, b) => b.probability - a.probability);
-
+  const minPos = Number(
+    weights.uiConfig?.minPositiveContribution ?? REASON_THRESHOLDS.minPositiveContribution
+  );
+  const minTotal = Number(
+    weights.uiConfig?.minTotalPositiveContribution ?? REASON_THRESHOLDS.minTotalPositiveContribution
+  );
   const altMinShare = Number(
-    weights.uiConfig?.alternativeMinShare ?? DEFAULT_ALTERNATIVE_MIN_SHARE
+    weights.uiConfig?.alternativeMinShare ?? REASON_THRESHOLDS.alternativeMinShare
   );
   const dominantThreshold = Number(
-    weights.uiConfig?.dominantShareThreshold ?? DEFAULT_DOMINANT_SHARE_THRESHOLD
+    weights.uiConfig?.dominantShareThreshold ?? REASON_THRESHOLDS.dominantShareThreshold
   );
 
-  const topReason = ranked[0];
-  const candidateAlt = ranked[1];
-  const showAlt =
-    candidateAlt &&
-    candidateAlt.active &&
-    candidateAlt.probability >= altMinShare &&
-    topReason.probability < dominantThreshold;
+  const rawByGroup = Object.entries(groups).map(([id, featKeys]) => {
+    // Only include venue/form if present on the match state (or if test overrides features directly)
+    if (id === "venue" && state.hasVenueData === false) return { id, contribution: 0 };
+    if (id === "form" && state.hasFormData === false) return { id, contribution: 0 };
+    const sum = featKeys.reduce((acc, fk) => acc + contrib(fk), 0);
+    return { id, contribution: sum };
+  });
 
-  const shownAlternatives = showAlt ? [candidateAlt] : [];
-  const mostlySingleFactor = shownAlternatives.length === 0;
+  // Keep only reasons pushing TOWARD chosenType above config threshold
+  const positiveReasons = rawByGroup
+    .filter((r) => r.contribution > minPos)
+    .sort((a, b) => b.contribution - a.contribution);
+
+  const sumPositive = positiveReasons.reduce((acc, r) => acc + r.contribution, 0);
 
   const fitted = Boolean(weights.fitted) && Number(weights.fittedOnBalls) > 0;
   const weightsSource = formatWeightsSource(weights);
   const domainRules = evaluateDomainRules(state);
 
+  if (positiveReasons.length === 0 || sumPositive <= minTotal) {
+    return {
+      chosenType,
+      choiceProb,
+      choiceProbPct: Math.round(choiceProb * 100),
+      typicalChoiceOnly: true,
+      topReason: null,
+      modelShare: 0,
+      shownAlternatives: [],
+      mostlySingleFactor: false,
+      alternativeMinShare: altMinShare,
+      allReasons: [],
+      rawContributions: rawByGroup,
+      domainRules,
+      weightsSource,
+      fitted,
+      fittedOnBalls: Number(weights.fittedOnBalls ?? 0),
+      fittedOnDecisions: Number(weights.fittedOnDecisions ?? 0),
+    };
+  }
+
+  const ranked = positiveReasons.map((r) => {
+    const share = r.contribution / sumPositive;
+    return {
+      id: r.id,
+      label: getReasonLabel(r.id, level, language),
+      contribution: Number(r.contribution.toFixed(6)),
+      probability: share,
+      share,
+      pct: Math.round(share * 100),
+    };
+  });
+
+  const topReason = ranked[0];
+  const candidateAlt = ranked[1];
+  const showAlt =
+    Boolean(candidateAlt) &&
+    candidateAlt.share >= altMinShare &&
+    topReason.share < dominantThreshold;
+
+  const shownAlternatives = showAlt ? [candidateAlt] : [];
+  const mostlySingleFactor = shownAlternatives.length === 0;
+
   return {
     chosenType,
     choiceProb,
     choiceProbPct: Math.round(choiceProb * 100),
+    typicalChoiceOnly: false,
     topReason,
-    modelShare: topReason.probability,
-    confidence: topReason.probability,
-    alternatives: ranked.slice(1, 3),
+    modelShare: topReason.share,
     shownAlternatives,
     mostlySingleFactor,
     alternativeMinShare: altMinShare,
     allReasons: ranked,
+    rawContributions: rawByGroup,
     domainRules,
     weightsSource,
     fitted,

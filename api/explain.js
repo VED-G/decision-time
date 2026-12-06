@@ -1,6 +1,6 @@
 import { validateExplanation, LEVEL_CAPS } from "../web/engine/validator.js";
 import { renderTemplate } from "../web/engine/templates.js";
-import { REASON_CATALOG } from "../web/engine/reasons.js";
+import { getReasonLabel } from "../web/engine/config.js";
 
 const MAX_BODY_BYTES = 16 * 1024;
 const DEFAULT_TIMEOUT_MS = 4500;
@@ -8,19 +8,19 @@ const DEFAULT_RATE_WINDOW_MS = 60 * 1000;
 const DEFAULT_RATE_MAX = 30;
 const MAX_OUTPUT_TOKENS = 200;
 
-function buildPrompts(facts, level, language) {
+function buildPrompts(facts, level, language, llmMode, baselineTemplate) {
   const caps = LEVEL_CAPS[level] || LEVEL_CAPS.regular;
   const allowedIds = facts.allowedReasonIds || [facts.topReasonId].filter(Boolean);
   const allowedListText = allowedIds
     .map((id) => {
       if (id === "dew") return `"dew": heavy dew assumption (spin harder to grip)`;
       if (id === "wind") return `"wind": breezy crosswind assumption`;
-      return `"${id}": ${REASON_CATALOG[id]?.label || id}`;
+      return `"${id}": ${getReasonLabel(id, level, language)}`;
     })
     .join("; ");
 
   const levelGuide = {
-    newbie: `Max ${caps.maxSentences} short sentences and under 30 words. Use plain everyday words (e.g. "first 6 overs", "left-hander", "only X overs left"). NEVER use words like phase, quota, weight, probability, model, or matchup.`,
+    newbie: `Max ${caps.maxSentences} short sentences and under 30 words. Use plain everyday words (e.g. "first 6 overs", "left-hander", "4-over limit"). NEVER use words like phase, quota, weight, probability, model, or matchup.`,
     regular: `Max ${caps.maxSentences} short sentences and under 45 words. Plain T20 talk; NEVER use words like phase, quota, weight, probability, model, or matchup.`,
     nerd: `Max ${caps.maxSentences} sentences and under 70 words. Analytical style referencing only provided percentages/rates.`,
   }[level] || `Max ${caps.maxSentences} sentences.`;
@@ -30,10 +30,24 @@ function buildPrompts(facts, level, language) {
       ? "Write in simple everyday Roman-script Hinglish (not formal Hindi). Include a hedge like 'shayad' or 'lagta hai'."
       : "Write in clear English. Include a hedge like 'likely' or 'probably'.";
 
+  if (llmMode !== "freeform") {
+    const systemPrompt = [
+      `You are in SAFE PARAPHRASE MODE. Rewrite the given already-validated cricket explanation in a warmer, friendlier tone without changing its meaning or adding any new cause, number, or player name.`,
+      `Return ONLY valid JSON: {"text": "...", "reasons_used": ["<reason_id>"]}.`,
+      `ALLOWED reasons_used IDs: [${allowedListText}].`,
+      `FORBIDDEN: adding any new cause (like "manage pressure", "rattle the batters", "tie him down", "break the partnership"), new numbers, or new names.`,
+      levelGuide,
+      langGuide,
+    ].join(" ");
+
+    const userPrompt = `Baseline text to rewrite gently:\n"${baselineTemplate}"\n\nAllowed reason IDs: ${JSON.stringify(allowedIds)}\nAllowed names: ${JSON.stringify(facts.allowedNames)}\nAllowed numbers: ${JSON.stringify(facts.allowedNumbers)}\n\nReturn JSON {"text": "...", "reasons_used": [...]} keeping the exact same facts and causes.`;
+    return { systemPrompt, userPrompt };
+  }
+
   const systemPrompt = [
     `Return ONLY valid JSON: {"text": "...", "reasons_used": ["<reason_id>"]}.`,
     `ALLOWED reasons_used IDs (ONLY these causes may be mentioned): [${allowedListText}].`,
-    `STRICTLY FORBIDDEN: inventing any other cause (such as "manage pressure", "build pressure", "break the partnership", "gut feel", or "captain's instinct"), inventing numbers, inventing player/team names, or mentioning future events.`,
+    `STRICTLY FORBIDDEN: inventing any other cause (such as "manage pressure", "rattle the batters", "tie him down", "break the partnership", "gut feel"), inventing numbers, inventing player/team names, or mentioning future events.`,
     `Never claim to know the captain's mind.`,
     levelGuide,
     langGuide,
@@ -62,6 +76,7 @@ function buildPrompts(facts, level, language) {
     requiredRate: facts.requiredRate,
     prevOverRuns: facts.prevOverRuns,
     prevOverBoundaries: facts.prevOverBoundaries,
+    typicalChoiceOnly: facts.typicalChoiceOnly,
     topReasonId: facts.topReasonId,
     topReasonLabel: facts.topReasonLabel,
     topReasonPct: facts.topReasonPct,
@@ -191,7 +206,15 @@ export function createExplainHandler(deps = {}) {
       return;
     }
 
-    const { facts, level = "regular", language = "en", templatesOnly = false } = payload || {};
+    const env = getEnv();
+    const {
+      facts,
+      level = "regular",
+      language = "en",
+      templatesOnly = false,
+      llmMode: bodyMode = null,
+    } = payload || {};
+
     if (!facts || !facts.decisionId || !facts.bowler || facts.decisionType === "opening_spell") {
       res.status(400).json({ error: "Missing or non-explainable decision facts" });
       return;
@@ -199,13 +222,16 @@ export function createExplainHandler(deps = {}) {
 
     const lvl = ["newbie", "regular", "nerd"].includes(level) ? level : "regular";
     const lang = language === "hinglish" ? "hinglish" : "en";
+    const llmMode = bodyMode === "freeform" || env.LLM_MODE === "freeform" ? "freeform" : "paraphrase";
     const templateText = renderTemplate(facts, lvl, lang);
+    const defaultReasons = facts.topReasonId ? [facts.topReasonId] : [];
 
-    if (templatesOnly) {
+    if (templatesOnly || facts.typicalChoiceOnly) {
       res.status(200).json({
         text: templateText,
-        reasonsUsed: [facts.topReasonId],
+        reasonsUsed: defaultReasons,
         source: "template",
+        llmMode,
         cached: false,
         validated: true,
         validationRejected: false,
@@ -213,7 +239,7 @@ export function createExplainHandler(deps = {}) {
       return;
     }
 
-    const cacheKey = `${facts.decisionId}::${lvl}::${lang}`;
+    const cacheKey = `${facts.decisionId}::${lvl}::${lang}::${llmMode}`;
     if (cache.has(cacheKey)) {
       const hit = cache.get(cacheKey);
       res.status(200).json({ ...hit, cached: true });
@@ -228,8 +254,9 @@ export function createExplainHandler(deps = {}) {
       res.status(429).json({
         error: "Rate limit exceeded; serving template fallback.",
         text: templateText,
-        reasonsUsed: [facts.topReasonId],
+        reasonsUsed: defaultReasons,
         source: "template",
+        llmMode,
         cached: false,
         validated: true,
         rateLimited: true,
@@ -237,13 +264,12 @@ export function createExplainHandler(deps = {}) {
       return;
     }
 
-    const env = getEnv();
     const groqKey = env.GROQ_API_KEY;
     const groqModel = env.GROQ_MODEL;
     const geminiKey = env.GEMINI_API_KEY;
     const geminiModel = env.GEMINI_MODEL;
 
-    const { systemPrompt, userPrompt } = buildPrompts(facts, lvl, lang);
+    const { systemPrompt, userPrompt } = buildPrompts(facts, lvl, lang, llmMode, templateText);
     let validationRejected = false;
     let rejectionReason = null;
 
@@ -271,8 +297,9 @@ export function createExplainHandler(deps = {}) {
         if (verdict.ok) {
           const result = {
             text: verdict.text,
-            reasonsUsed: verdict.reasonsUsed || [facts.topReasonId],
+            reasonsUsed: verdict.reasonsUsed || defaultReasons,
             source: provider.name,
+            llmMode,
             cached: false,
             validated: true,
             validationRejected: false,
@@ -290,8 +317,9 @@ export function createExplainHandler(deps = {}) {
 
     const fallbackResult = {
       text: templateText,
-      reasonsUsed: [facts.topReasonId],
+      reasonsUsed: defaultReasons,
       source: "template",
+      llmMode,
       cached: false,
       validated: true,
       validationRejected,
