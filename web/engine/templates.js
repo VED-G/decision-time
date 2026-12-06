@@ -180,7 +180,7 @@ function hinglishTemplate(facts, level) {
     set_batter: `Settled batter (${striker} ${strikerRuns}/${strikerBalls}, RRR ${rrrText}) likely ${bowler} ke change ko drive kar raha hai (${topReasonPct}%).${altBit}`,
     venue: `Ground ke ${topLabel} ka share shayad ${topReasonPct}% hai is over ${over} ke change mein.${altBit}`,
     form: `Pichle 5 matches ki ${topLabel} ka share shayad ${topReasonPct}% hai ${bowler} ke selection mein.${altBit}`,
-    pitch: `Domain assumption (not fitted) ke hisaab se sukhi, dheemi pitch par ${bowler} ko grip aur turn mil sakta hai (over ${over}).${altBit}`,
+    pitch: `Domain assumption (not fitted) ke hisaab se sukhi, dheemi pitch par ${bowler} ko shayad grip aur turn mil sakta hai (over ${over}).${altBit}`,
   };
   return lines[topReasonId] || lines.phase;
 }
