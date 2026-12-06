@@ -5,6 +5,75 @@
   "innings": 2,
   "oversLimit": 20,
   "target": 176,
+  "conditions": {
+    "dew": "heavy",
+    "wind": "breezy",
+    "source": "scripted for the demo"
+  },
+  "venueTendency": {
+    "venueName": "Deccan Oval (Fictional)",
+    "spinShareDiff": -0.02,
+    "spinEconDiff": -0.25,
+    "source": "scripted for the demo"
+  },
+  "recentForm": {
+    "windowMatches": 5,
+    "source": "scripted for the demo",
+    "players": {
+      "Rohan Deshmukh": {
+        "economy": 7.6,
+        "matches": 5
+      },
+      "Zaid Qureshi": {
+        "economy": 8.4,
+        "matches": 5
+      },
+      "Vikram Rathore": {
+        "economy": 8.9,
+        "matches": 5
+      },
+      "Pranav Kulkarni": {
+        "economy": 6.8,
+        "matches": 5
+      },
+      "Tejas Nair": {
+        "economy": 7.3,
+        "matches": 5
+      },
+      "Arjun Menon": {
+        "economy": 7.1,
+        "matches": 5
+      },
+      "Aarav Sethi": {
+        "strikeRate": 134.0,
+        "matches": 5
+      },
+      "Devansh Malhotra": {
+        "strikeRate": 146.5,
+        "matches": 5
+      },
+      "Ishaan Bedi": {
+        "strikeRate": 139.2,
+        "matches": 5
+      },
+      "Samarth Rao": {
+        "strikeRate": 152.0,
+        "matches": 5
+      },
+      "Nikhil Joshi": {
+        "strikeRate": 128.4,
+        "matches": 5
+      },
+      "Farhan Siddiqui": {
+        "strikeRate": 144.8,
+        "matches": 5
+      },
+      "Karthik Pillai": {
+        "strikeRate": 122.5,
+        "matches": 5
+      }
+    }
+  },
   "teams": {
     "batting": {
       "name": "Coastal Strikers",

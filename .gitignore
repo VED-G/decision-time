@@ -11,8 +11,9 @@ __pycache__/
 *.py[cod]
 .pytest_cache/
 
-# Raw downloaded dataset (never commit raw CSVs)
+# Raw downloaded dataset & local review artifacts (never commit)
 pipeline/.raw_data/
+local_review/
 *.csv
 
 # Build & deploy outputs

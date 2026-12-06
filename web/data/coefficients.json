@@ -1,24 +1,33 @@
 {
-  "schemaVersion": 1,
-  "weightsSource": "fitted on 27,481 train balls (2024-2025)",
+  "schemaVersion": 2,
+  "weightsSource": "fitted on 4,420 overs (27,481 balls)",
   "fitted": true,
   "fittedOnBalls": 27481,
   "fittedOnDecisions": 4420,
   "seed": 2026,
+  "uiConfig": {
+    "alternativeMinShare": 0.2,
+    "dominantShareThreshold": 0.6,
+    "recentFormMatches": 5
+  },
   "modelB": {
     "description": "Logistic regression predicting P(spin) vs P(pace) at over start, fitted on 2024-2025 IPL-DATASET overs.",
-    "intercept": -1.726406,
+    "intercept": -1.945784,
     "temperature": 1.0,
     "features": {
-      "phase_middle": 2.28903,
-      "phase_death": 0.575611,
-      "wickets_down": -0.334496,
-      "req_rate_excess": -0.168164,
-      "striker_lhb": -0.24701,
-      "quota_spin_avail_diff": 0.182371,
-      "prev_over_runs_high": -0.032495,
-      "prev_over_boundaries": 0.090222,
-      "set_batter_score": -0.357901
+      "phase_middle": 2.311036,
+      "phase_death": 0.623388,
+      "wickets_down": -0.447292,
+      "req_rate_excess": -0.159961,
+      "striker_lhb": -0.213336,
+      "quota_spin_avail_diff": 0.302342,
+      "prev_over_runs_high": 0.001881,
+      "prev_over_boundaries": 0.062794,
+      "set_batter_score": -0.379768,
+      "venue_spin_share_diff": 0.4461,
+      "venue_spin_econ_diff": -0.091012,
+      "avail_spin_vs_pace_econ_diff": -0.540826,
+      "batter_recent_sr_diff": -0.056381
     },
     "reasonFeatureGroups": {
       "phase": [
@@ -38,6 +47,14 @@
       "set_batter": [
         "set_batter_score",
         "wickets_down"
+      ],
+      "venue": [
+        "venue_spin_share_diff",
+        "venue_spin_econ_diff"
+      ],
+      "form": [
+        "avail_spin_vs_pace_econ_diff",
+        "batter_recent_sr_diff"
       ]
     }
   },

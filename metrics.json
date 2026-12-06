@@ -13,6 +13,7 @@
     "totalBalls2024Plus": 51915,
     "matches2024Plus": 219,
     "bothKnown2024PlusPct": 70.21,
+    "recentFormWindowMatches": 5,
     "bowlingStylesMapping": {
       "rf": "pace",
       "rfm": "pace",
@@ -58,38 +59,125 @@
   },
   "modelB": {
     "trainDecisions": 4420,
+    "trainBalls": 27481,
     "testDecisions": 1439,
+    "testBalls": 8970,
     "allSeasonsPhaseBaselineTrainDecisions": 22341,
     "testSpinRate": 0.3398,
-    "testLogLoss": 0.55802,
+    "testLogLoss": 0.5561,
     "baselineLogLoss": 0.55895,
+    "relativeImprovementPct": 0.51,
     "allSeasonsPhaseBaselineLogLoss": 0.58152,
-    "testBrierScore": 0.18874,
-    "testAccuracy": 0.7005,
+    "testBrierScore": 0.18692,
+    "testAccuracy": 0.7165,
+    "ablation": [
+      {
+        "id": "phase_only",
+        "label": "Phase only",
+        "featuresCount": 2,
+        "testLogLoss": 0.55895,
+        "testBrierScore": 0.18929,
+        "testAccuracy": 0.6956,
+        "deltaVsPhaseOnly": 0.0,
+        "relativeLiftPct": 0.0,
+        "helpsOnHoldout": false
+      },
+      {
+        "id": "plus_venue",
+        "label": "Phase + venue tendency",
+        "featuresCount": 4,
+        "testLogLoss": 0.55686,
+        "testBrierScore": 0.18841,
+        "testAccuracy": 0.6956,
+        "deltaVsPhaseOnly": 0.00209,
+        "relativeLiftPct": 0.374,
+        "helpsOnHoldout": true
+      },
+      {
+        "id": "plus_form",
+        "label": "Phase + recent form",
+        "featuresCount": 4,
+        "testLogLoss": 0.55691,
+        "testBrierScore": 0.188,
+        "testAccuracy": 0.7151,
+        "deltaVsPhaseOnly": 0.00204,
+        "relativeLiftPct": 0.365,
+        "helpsOnHoldout": true
+      },
+      {
+        "id": "plus_both",
+        "label": "Phase + venue + form",
+        "featuresCount": 6,
+        "testLogLoss": 0.55549,
+        "testBrierScore": 0.18743,
+        "testAccuracy": 0.7165,
+        "deltaVsPhaseOnly": 0.00347,
+        "relativeLiftPct": 0.62,
+        "helpsOnHoldout": true
+      },
+      {
+        "id": "core_state_matchup",
+        "label": "Phase + state + matchup",
+        "featuresCount": 9,
+        "testLogLoss": 0.55802,
+        "testBrierScore": 0.18874,
+        "testAccuracy": 0.7005,
+        "deltaVsPhaseOnly": 0.00093,
+        "relativeLiftPct": 0.167,
+        "helpsOnHoldout": true
+      },
+      {
+        "id": "full_model",
+        "label": "Full model (state + matchup + venue + form)",
+        "featuresCount": 13,
+        "testLogLoss": 0.5561,
+        "testBrierScore": 0.18692,
+        "testAccuracy": 0.7165,
+        "deltaVsPhaseOnly": 0.00285,
+        "relativeLiftPct": 0.51,
+        "helpsOnHoldout": true
+      }
+    ],
     "calibration": [
       {
         "binLabel": "0\u201320%",
-        "count": 627,
-        "meanPred": 0.1491,
-        "actualRate": 0.1467
+        "count": 616,
+        "meanPred": 0.1397,
+        "actualRate": 0.1445,
+        "diffPctPts": -0.48,
+        "flagOver5pp": false
       },
       {
         "binLabel": "20\u201340%",
-        "count": 132,
-        "meanPred": 0.2352,
-        "actualRate": 0.2273
+        "count": 161,
+        "meanPred": 0.2584,
+        "actualRate": 0.2112,
+        "diffPctPts": 4.72,
+        "flagOver5pp": false
       },
       {
         "binLabel": "40\u201360%",
-        "count": 397,
-        "meanPred": 0.5402,
-        "actualRate": 0.5164
+        "count": 415,
+        "meanPred": 0.5235,
+        "actualRate": 0.5325,
+        "diffPctPts": -0.91,
+        "flagOver5pp": false
       },
       {
         "binLabel": "60\u201380%",
-        "count": 283,
-        "meanPred": 0.6391,
-        "actualRate": 0.5724
+        "count": 246,
+        "meanPred": 0.6599,
+        "actualRate": 0.5894,
+        "diffPctPts": 7.04,
+        "flagOver5pp": true
+      },
+      {
+        "binLabel": "80\u2013100%",
+        "count": 1,
+        "meanPred": 0.8243,
+        "actualRate": 0.0,
+        "diffPctPts": 82.43,
+        "flagOver5pp": true
       }
     ]
   }

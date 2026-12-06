@@ -1,5 +1,6 @@
 """Reproducible, seeded Tier 2 training pipeline for Model A (ball outcomes)
-and Model B (captain bowling-type choice).
+and Model B (captain bowling-type choice with venue tendency, rolling recent form,
+and chronological hold-out ablation).
 
 Reads raw CSVs from pipeline/.raw_data/ (from ritesh-ojha/IPL-DATASET, MIT license)
 and exports:
@@ -9,6 +10,7 @@ and exports:
 
 from __future__ import annotations
 
+from collections import defaultdict, deque
 import json
 import math
 from pathlib import Path
@@ -22,6 +24,10 @@ SEED = 2026
 CUTOFF_2024 = pd.Timestamp("2024-03-01")
 TEST_START_DATE = pd.Timestamp("2026-01-01")
 SMOOTHING_ALPHA = 50.0
+RECENT_FORM_N_MATCHES = 5
+VENUE_PRIOR_ALPHA_OVERS = 30.0
+ALTERNATIVE_MIN_SHARE = 0.20
+DOMINANT_SHARE_THRESHOLD = 0.60
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 RAW_DIR = Path(__file__).resolve().parent / ".raw_data"
@@ -51,7 +57,7 @@ BOWLING_STYLE_MAP = {
     "Na": "non-bowler",
 }
 
-FEATURE_NAMES = [
+CORE_FEATURES = [
     "phase_middle",
     "phase_death",
     "wickets_down",
@@ -62,6 +68,10 @@ FEATURE_NAMES = [
     "prev_over_boundaries",
     "set_batter_score",
 ]
+
+VENUE_FEATURES = ["venue_spin_share_diff", "venue_spin_econ_diff"]
+FORM_FEATURES = ["avail_spin_vs_pace_econ_diff", "batter_recent_sr_diff"]
+ALL_FEATURES = CORE_FEATURES + VENUE_FEATURES + FORM_FEATURES
 
 
 def get_phase(over_1based: int) -> str:
@@ -83,7 +93,6 @@ def classify_ball_outcome(row) -> str:
         return "dot"
     if bat_run in (1, 2, 3, 4, 6):
         return str(bat_run)
-    # Rare 5 or 7 runs (overthrows): map to 4 or 6 to preserve 8-class support
     return "4" if bat_run == 5 else "6"
 
 
@@ -114,7 +123,7 @@ def load_raw_data() -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
     print_bowling_style_mapping(players)
 
     matches["match_date_dt"] = pd.to_datetime(matches["match_date"], errors="raise")
-    m_cols = ["match_number", "match_date_dt", "team1", "team2", "team1_players", "team2_players"]
+    m_cols = ["match_number", "match_date_dt", "venue", "team1", "team2", "team1_players", "team2_players"]
     m_sub = matches[m_cols].drop_duplicates(subset=["match_number"])
     balls = balls.merge(m_sub, left_on="ID", right_on="match_number", how="left")
     if balls["match_date_dt"].isna().any():
@@ -141,10 +150,13 @@ def extract_over_decisions(
     bowl_type: dict[str, str],
     require_known_matchup: bool,
 ) -> pd.DataFrame:
-    """Build per-over feature rows identically to web/engine/reasons.js extractFeatures()."""
+    """Build per-over feature rows identically to web/engine/reasons.js extractFeatures().
+
+    Venue tendency and rolling recent form (last N matches) are computed strictly
+    from earlier matches prior to each match (zero future leakage).
+    """
     records = []
 
-    # Precompute 1st innings totals per match for 2nd-innings target
     inn1_totals = (
         balls[balls["Innings"] == 1]
         .groupby("ID")["TotalRun"]
@@ -152,111 +164,224 @@ def extract_over_decisions(
         .to_dict()
     )
 
-    for (match_id, innings), inn_df in balls.groupby(["ID", "Innings"], sort=False):
-        match_date = inn_df["match_date_dt"].iloc[0]
-        batting_team = str(inn_df["BattingTeam"].iloc[0])
-        team1 = str(inn_df["team1"].iloc[0])
-        team2 = str(inn_df["team2"].iloc[0])
+    # Expanding prior stats (updated ONLY after a match finishes)
+    global_overs = 0
+    global_spin_overs = 0
+    global_runs = 0
+    global_spin_runs = 0
+    global_balls_faced = 0
+    global_batter_runs = 0
 
-        # Identify bowling XI players for quota availability estimation
-        if batting_team == team1:
-            bowling_xi_raw = str(inn_df["team2_players"].iloc[0])
-        elif batting_team == team2:
-            bowling_xi_raw = str(inn_df["team1_players"].iloc[0])
-        else:
-            bowling_xi_raw = ""
+    venue_stats: dict[str, dict[str, float]] = defaultdict(
+        lambda: {"overs": 0.0, "spin_overs": 0.0, "runs": 0.0, "spin_runs": 0.0}
+    )
+    bowler_history: dict[str, deque] = defaultdict(lambda: deque(maxlen=RECENT_FORM_N_MATCHES))
+    batter_history: dict[str, deque] = defaultdict(lambda: deque(maxlen=RECENT_FORM_N_MATCHES))
 
-        bowling_xi = [p.strip() for p in bowling_xi_raw.split(",") if p.strip()]
-        squad_pace = sum(1 for p in bowling_xi if bowl_type.get(p) == "pace")
-        squad_spin = sum(1 for p in bowling_xi if bowl_type.get(p) == "spin")
+    for match_id, match_df in balls.groupby("ID", sort=False):
+        match_date = match_df["match_date_dt"].iloc[0]
+        venue = str(match_df["venue"].iloc[0] if pd.notna(match_df["venue"].iloc[0]) else "Unknown").strip()
 
-        target = (int(inn1_totals.get(match_id, 0)) + 1) if innings == 2 and match_id in inn1_totals else None
+        # Pre-match expanding global & venue baselines (zero leakage)
+        g_spin_share = (global_spin_overs / global_overs) if global_overs > 0 else 0.35
+        g_econ = (global_runs / global_overs) if global_overs > 0 else 8.5
+        g_spin_econ = (global_spin_runs / global_spin_overs) if global_spin_overs > 0 else 8.0
+        g_sr = ((global_batter_runs * 100.0) / global_balls_faced) if global_balls_faced > 0 else 135.0
 
-        runs_so_far = 0
-        wickets_down = 0
-        legal_balls = 0
-        prev_over_runs = 0
-        prev_over_boundaries = 0
-        bowler_overs: dict[str, int] = {}
-        batter_balls: dict[str, int] = {}
+        vs = venue_stats[venue]
+        v_spin_share = (vs["spin_overs"] + VENUE_PRIOR_ALPHA_OVERS * g_spin_share) / (vs["overs"] + VENUE_PRIOR_ALPHA_OVERS)
+        v_spin_share_diff = max(-0.35, min(0.35, v_spin_share - g_spin_share))
 
-        for over_0, over_df in inn_df.groupby("Overs", sort=True):
-            over_1 = int(over_0) + 1
-            first_ball = over_df.iloc[0]
-            bowler = str(first_ball["Bowler"]).strip()
-            striker = str(first_ball["Batter"]).strip()
+        v_spin_econ = (vs["spin_runs"] + (VENUE_PRIOR_ALPHA_OVERS * 0.4) * g_spin_econ) / (
+            vs["spin_overs"] + (VENUE_PRIOR_ALPHA_OVERS * 0.4)
+        )
+        v_spin_econ_diff = max(-1.5, min(1.5, (v_spin_econ - g_spin_econ) / 2.0))
 
-            b_type = bowl_type.get(bowler, "unknown")
-            s_hand = bat_hand.get(striker, "unknown")
+        # Per-match accumulators to update after this match finishes
+        match_overs = 0
+        match_spin_overs = 0
+        match_runs = 0
+        match_spin_runs = 0
+        match_batter_runs_total = 0
+        match_balls_faced_total = 0
+        match_bowler_agg: dict[str, list[float]] = defaultdict(lambda: [0.0, 0.0])  # runs, overs
+        match_batter_agg: dict[str, list[float]] = defaultdict(lambda: [0.0, 0.0])  # runs, balls
 
-            pace_used = sum(cnt for name, cnt in bowler_overs.items() if bowl_type.get(name) == "pace")
-            spin_used = sum(cnt for name, cnt in bowler_overs.items() if bowl_type.get(name) == "spin")
-            pace_rem = max(0, max(squad_pace, 3) * 4 - pace_used)
-            spin_rem = max(0, max(squad_spin, 2) * 4 - spin_used)
+        for innings, inn_df in match_df.groupby("Innings", sort=True):
+            batting_team = str(inn_df["BattingTeam"].iloc[0])
+            team1 = str(inn_df["team1"].iloc[0])
+            team2 = str(inn_df["team2"].iloc[0])
 
-            balls_rem = max(1, 120 - legal_balls)
-            if target is not None:
-                runs_req = max(0, target - runs_so_far)
-                req_rate = (runs_req * 6.0) / balls_rem
-                req_rate_excess = max(-4.0, min(10.0, req_rate - 8.5)) / 4.0
+            if batting_team == team1:
+                bowling_xi_raw = str(inn_df["team2_players"].iloc[0])
+            elif batting_team == team2:
+                bowling_xi_raw = str(inn_df["team1_players"].iloc[0])
             else:
-                req_rate_excess = 0.0
+                bowling_xi_raw = ""
 
-            phase = get_phase(over_1)
-            phase_middle = 1.0 if phase == "middle" else 0.0
-            phase_death = 1.0 if phase == "death" else 0.0
-            striker_lhb = 1.0 if s_hand == "lhb" else 0.0
-            quota_diff = max(-1.0, min(1.0, (spin_rem - pace_rem) / 8.0))
-            prev_runs_high = max(0.0, prev_over_runs - 9.0) / 8.0 if over_1 > 1 else 0.0
-            prev_bnd_scaled = min(4.0, float(prev_over_boundaries)) / 2.0 if over_1 > 1 else 0.0
-            set_batter = max(0.0, float(batter_balls.get(striker, 0)) - 12.0) / 18.0
+            bowling_xi = [p.strip() for p in bowling_xi_raw.split(",") if p.strip()]
+            squad_pace = sum(1 for p in bowling_xi if bowl_type.get(p) == "pace")
+            squad_spin = sum(1 for p in bowling_xi if bowl_type.get(p) == "spin")
 
-            include = True
-            if require_known_matchup:
-                include = (b_type in ("pace", "spin")) and (s_hand in ("rhb", "lhb"))
-            elif b_type not in ("pace", "spin"):
-                include = False
+            target = (int(inn1_totals.get(match_id, 0)) + 1) if innings == 2 and match_id in inn1_totals else None
 
-            if include:
-                records.append({
-                    "match_id": int(match_id),
-                    "match_date": match_date,
-                    "innings": int(innings),
-                    "over": over_1,
-                    "phase": phase,
-                    "bowler_type": b_type,
-                    "y_spin": 1 if b_type == "spin" else 0,
-                    "phase_middle": phase_middle,
-                    "phase_death": phase_death,
-                    "wickets_down": min(10, wickets_down) / 10.0,
-                    "req_rate_excess": req_rate_excess,
-                    "striker_lhb": striker_lhb,
-                    "quota_spin_avail_diff": quota_diff,
-                    "prev_over_runs_high": prev_runs_high,
-                    "prev_over_boundaries": prev_bnd_scaled,
-                    "set_batter_score": set_batter,
-                })
+            runs_so_far = 0
+            wickets_down = 0
+            legal_balls = 0
+            prev_over_runs = 0
+            prev_over_boundaries = 0
+            bowler_overs: dict[str, int] = {}
+            batter_balls: dict[str, int] = {}
 
-            # Advance innings state through the over
-            over_runs = int(over_df["TotalRun"].sum())
-            over_wkts = int(over_df["IsWicketDelivery"].sum())
-            over_bnds = int(over_df["BatsmanRun"].isin([4, 6]).sum())
+            for over_0, over_df in inn_df.groupby("Overs", sort=True):
+                over_1 = int(over_0) + 1
+                first_ball = over_df.iloc[0]
+                bowler = str(first_ball["Bowler"]).strip()
+                striker = str(first_ball["Batter"]).strip()
 
-            extra_str = over_df["ExtraType"].fillna("").astype(str)
-            is_legal = ~extra_str.str.contains("wides|noballs", regex=True)
-            legal_balls += int(is_legal.sum())
+                b_type = bowl_type.get(bowler, "unknown")
+                s_hand = bat_hand.get(striker, "unknown")
 
-            for _, b_row in over_df.iterrows():
-                bat_name = str(b_row["Batter"]).strip()
-                et = "" if pd.isna(b_row["ExtraType"]) else str(b_row["ExtraType"])
-                if "wides" not in et:
-                    batter_balls[bat_name] = batter_balls.get(bat_name, 0) + 1
+                pace_used = sum(cnt for name, cnt in bowler_overs.items() if bowl_type.get(name) == "pace")
+                spin_used = sum(cnt for name, cnt in bowler_overs.items() if bowl_type.get(name) == "spin")
+                pace_rem = max(0, max(squad_pace, 3) * 4 - pace_used)
+                spin_rem = max(0, max(squad_spin, 2) * 4 - spin_used)
 
-            runs_so_far += over_runs
-            wickets_down += over_wkts
-            bowler_overs[bowler] = bowler_overs.get(bowler, 0) + 1
-            prev_over_runs = over_runs
-            prev_over_boundaries = over_bnds
+                balls_rem = max(1, 120 - legal_balls)
+                if target is not None:
+                    runs_req = max(0, target - runs_so_far)
+                    req_rate = (runs_req * 6.0) / balls_rem
+                    req_rate_excess = max(-4.0, min(10.0, req_rate - 8.5)) / 4.0
+                else:
+                    req_rate_excess = 0.0
+
+                # Pre-decision rolling recent form from strictly prior matches (zero target-bowler leakage):
+                # compare available spin vs pace bowlers' recent 5-match economy in the bowling XI
+                avail_spin_econs = []
+                avail_pace_econs = []
+                for p_name in bowling_xi:
+                    p_bt = bowl_type.get(p_name)
+                    if p_bt not in ("spin", "pace"):
+                        continue
+                    if bowler_overs.get(p_name, 0) >= 4:
+                        continue
+                    ph = bowler_history[p_name]
+                    if len(ph) > 0:
+                        p_runs = sum(x[0] for x in ph)
+                        p_ov = sum(x[1] for x in ph)
+                        p_econ = (p_runs + 2.0 * g_econ) / (p_ov + 2.0)
+                    else:
+                        p_econ = g_econ
+                    if p_bt == "spin":
+                        avail_spin_econs.append(p_econ)
+                    else:
+                        avail_pace_econs.append(p_econ)
+
+                mean_spin_econ = sum(avail_spin_econs) / len(avail_spin_econs) if avail_spin_econs else g_econ
+                mean_pace_econ = sum(avail_pace_econs) / len(avail_pace_econs) if avail_pace_econs else g_econ
+                avail_econ_diff = max(-2.0, min(2.0, (mean_spin_econ - mean_pace_econ) / 2.0))
+
+                sh = batter_history[striker]
+                if len(sh) > 0:
+                    s_hist_runs = sum(x[0] for x in sh)
+                    s_hist_balls = sum(x[1] for x in sh)
+                    s_sr = ((s_hist_runs * 100.0) + 20.0 * g_sr) / (s_hist_balls + 20.0)
+                    batter_sr_diff = max(-2.0, min(2.0, (s_sr - g_sr) / 30.0))
+                else:
+                    batter_sr_diff = 0.0
+
+                phase = get_phase(over_1)
+                phase_middle = 1.0 if phase == "middle" else 0.0
+                phase_death = 1.0 if phase == "death" else 0.0
+                striker_lhb = 1.0 if s_hand == "lhb" else 0.0
+                quota_diff = max(-1.0, min(1.0, (spin_rem - pace_rem) / 8.0))
+                prev_runs_high = max(0.0, prev_over_runs - 9.0) / 8.0 if over_1 > 1 else 0.0
+                prev_bnd_scaled = min(4.0, float(prev_over_boundaries)) / 2.0 if over_1 > 1 else 0.0
+                set_batter = max(0.0, float(batter_balls.get(striker, 0)) - 12.0) / 18.0
+
+                include = True
+                if require_known_matchup:
+                    include = (b_type in ("pace", "spin")) and (s_hand in ("rhb", "lhb"))
+                elif b_type not in ("pace", "spin"):
+                    include = False
+
+                if include:
+                    records.append({
+                        "match_id": int(match_id),
+                        "match_date": match_date,
+                        "innings": int(innings),
+                        "over": over_1,
+                        "phase": phase,
+                        "bowler_type": b_type,
+                        "y_spin": 1 if b_type == "spin" else 0,
+                        "phase_middle": phase_middle,
+                        "phase_death": phase_death,
+                        "wickets_down": min(10, wickets_down) / 10.0,
+                        "req_rate_excess": req_rate_excess,
+                        "striker_lhb": striker_lhb,
+                        "quota_spin_avail_diff": quota_diff,
+                        "prev_over_runs_high": prev_runs_high,
+                        "prev_over_boundaries": prev_bnd_scaled,
+                        "set_batter_score": set_batter,
+                        "venue_spin_share_diff": v_spin_share_diff,
+                        "venue_spin_econ_diff": v_spin_econ_diff,
+                        "avail_spin_vs_pace_econ_diff": avail_econ_diff,
+                        "batter_recent_sr_diff": batter_sr_diff,
+                    })
+
+                over_runs = int(over_df["TotalRun"].sum())
+                over_wkts = int(over_df["IsWicketDelivery"].sum())
+                over_bnds = int(over_df["BatsmanRun"].isin([4, 6]).sum())
+
+                extra_str = over_df["ExtraType"].fillna("").astype(str)
+                is_legal = ~extra_str.str.contains("wides|noballs", regex=True)
+                legal_balls += int(is_legal.sum())
+
+                if b_type in ("pace", "spin"):
+                    match_overs += 1
+                    match_runs += over_runs
+                    if b_type == "spin":
+                        match_spin_overs += 1
+                        match_spin_runs += over_runs
+                    match_bowler_agg[bowler][0] += over_runs
+                    match_bowler_agg[bowler][1] += 1.0
+
+                for _, b_row in over_df.iterrows():
+                    bat_name = str(b_row["Batter"]).strip()
+                    et = "" if pd.isna(b_row["ExtraType"]) else str(b_row["ExtraType"])
+                    bat_r = int(b_row["BatsmanRun"])
+                    if "wides" not in et:
+                        batter_balls[bat_name] = batter_balls.get(bat_name, 0) + 1
+                        match_batter_agg[bat_name][1] += 1.0
+                        match_balls_faced_total += 1
+                    match_batter_agg[bat_name][0] += bat_r
+                    match_batter_runs_total += bat_r
+
+                runs_so_far += over_runs
+                wickets_down += over_wkts
+                bowler_overs[bowler] = bowler_overs.get(bowler, 0) + 1
+                prev_over_runs = over_runs
+                prev_over_boundaries = over_bnds
+
+        # Update expanding stats AFTER the match completes
+        global_overs += match_overs
+        global_spin_overs += match_spin_overs
+        global_runs += match_runs
+        global_spin_runs += match_spin_runs
+        global_batter_runs += match_batter_runs_total
+        global_balls_faced += match_balls_faced_total
+
+        vs["overs"] += match_overs
+        vs["spin_overs"] += match_spin_overs
+        vs["runs"] += match_runs
+        vs["spin_runs"] += match_spin_runs
+
+        for b_name, (r_sum, ov_sum) in match_bowler_agg.items():
+            if ov_sum > 0:
+                bowler_history[b_name].append((r_sum, ov_sum))
+        for s_name, (r_sum, bl_sum) in match_batter_agg.items():
+            if bl_sum > 0:
+                batter_history[s_name].append((r_sum, bl_sum))
 
     return pd.DataFrame(records)
 
@@ -274,18 +399,15 @@ def fit_model_a(balls_2024: pd.DataFrame, bat_hand: dict[str, str], bowl_type: d
     train_df = df[df["match_date_dt"] < TEST_START_DATE]
     test_df = df[df["match_date_dt"] >= TEST_START_DATE]
 
-    # Phase baseline probabilities on train split
     phase_baseline: dict[str, dict[str, float]] = {}
     for phase in ("powerplay", "middle", "death"):
         p_sub = train_df[train_df["phase"] == phase]
         vc = p_sub["outcome"].value_counts()
         total = float(len(p_sub))
-        # Tiny Laplace 1e-4 guard across all 8 outcomes
         probs = {k: float((vc.get(k, 0) + 0.5) / (total + 0.5 * len(OUTCOME_CLASSES))) for k in OUTCOME_CLASSES}
         s = sum(probs.values())
         phase_baseline[phase] = {k: round(v / s, 6) for k, v in probs.items()}
 
-    # Smoothed cells: phase|bowlerType|batterHand
     cells: dict[str, dict[str, float]] = {}
     cell_counts: dict[str, int] = {}
     for phase in ("powerplay", "middle", "death"):
@@ -308,7 +430,6 @@ def fit_model_a(balls_2024: pd.DataFrame, bat_hand: dict[str, str], bowl_type: d
                 s = sum(smoothed.values())
                 cells[key] = {k: round(v / s, 6) for k, v in smoothed.items()}
 
-    # Evaluate 8-class log-loss on 2026 test balls
     def eval_multiclass_logloss(eval_df: pd.DataFrame, use_cells: bool) -> float:
         losses = []
         for _, row in eval_df.iterrows():
@@ -353,13 +474,38 @@ def build_calibration_table(y_true: np.ndarray, y_prob: np.ndarray, n_bins: int 
         cnt = int(mask.sum())
         if cnt == 0:
             continue
+        mean_pred = float(y_prob[mask].mean())
+        actual_rate = float(y_true[mask].mean())
+        diff_pp = round((mean_pred - actual_rate) * 100.0, 2)
         rows.append({
             "binLabel": f"{int(lo * 100)}–{int(hi * 100)}%",
             "count": cnt,
-            "meanPred": round(float(y_prob[mask].mean()), 4),
-            "actualRate": round(float(y_true[mask].mean()), 4),
+            "meanPred": round(mean_pred, 4),
+            "actualRate": round(actual_rate, 4),
+            "diffPctPts": diff_pp,
+            "flagOver5pp": bool(abs(mean_pred - actual_rate) > 0.05),
         })
     return rows
+
+
+def fit_and_eval_subset(
+    train_df: pd.DataFrame,
+    test_df: pd.DataFrame,
+    feature_cols: list[str],
+    c_reg: float = 1.0,
+) -> tuple[LogisticRegression, np.ndarray, float, float, float]:
+    X_tr = train_df[feature_cols].to_numpy(dtype=float)
+    y_tr = train_df["y_spin"].to_numpy(dtype=int)
+    X_te = test_df[feature_cols].to_numpy(dtype=float)
+    y_te = test_df["y_spin"].to_numpy(dtype=int)
+
+    clf = LogisticRegression(C=c_reg, max_iter=1000, solver="lbfgs", random_state=SEED)
+    clf.fit(X_tr, y_tr)
+    p_te = clf.predict_proba(X_te)[:, 1]
+    ll = float(log_loss(y_te, p_te, labels=[0, 1]))
+    brier = float(brier_score_loss(y_te, p_te))
+    acc = float(((p_te >= 0.5).astype(int) == y_te).mean())
+    return clf, p_te, ll, brier, acc
 
 
 def main() -> None:
@@ -367,7 +513,6 @@ def main() -> None:
     balls, matches, players = load_raw_data()
     bat_hand, bowl_type = build_player_lookup(players)
 
-    # Coverage measurements
     all_bat_known = balls["Batter"].astype(str).str.strip().isin(bat_hand)
     all_bowl_known = balls["Bowler"].astype(str).str.strip().map(lambda x: bowl_type.get(x) in ("pace", "spin"))
     all_both = all_bat_known & all_bowl_known
@@ -380,59 +525,81 @@ def main() -> None:
     print(f"\nCoverage all seasons ({len(balls):,} balls): both known = {all_both.mean()*100:.2f}%")
     print(f"Coverage 2024-03+    ({len(balls_2024):,} balls): both known = {b24_both.mean()*100:.2f}%")
 
-    # Model A (2024+ balls)
     model_a_export, model_a_metrics = fit_model_a(balls_2024, bat_hand, bowl_type)
 
-    # Model B (2024+ overs with known batter hand + pace/spin bowler)
     overs_2024 = extract_over_decisions(balls_2024, bat_hand, bowl_type, require_known_matchup=True)
     train_overs = overs_2024[overs_2024["match_date"] < TEST_START_DATE].copy()
     test_overs = overs_2024[overs_2024["match_date"] >= TEST_START_DATE].copy()
-
-    X_train = train_overs[FEATURE_NAMES].to_numpy(dtype=float)
-    y_train = train_overs["y_spin"].to_numpy(dtype=int)
-    X_test = test_overs[FEATURE_NAMES].to_numpy(dtype=float)
     y_test = test_overs["y_spin"].to_numpy(dtype=int)
 
-    clf = LogisticRegression(C=1.0, max_iter=1000, solver="lbfgs", random_state=SEED)
-    clf.fit(X_train, y_train)
-    p_test = clf.predict_proba(X_test)[:, 1]
-    ll_model = float(log_loss(y_test, p_test, labels=[0, 1]))
-    brier_model = float(brier_score_loss(y_test, p_test))
-    acc_model = float(((p_test >= 0.5).astype(int) == y_test).mean())
-
-    # Phase-only baseline fitted on 2024-2025 train split
+    # Ablation ladder requested: phase-only, + venue, + form, + both, plus full state+matchup model
     phase_cols = ["phase_middle", "phase_death"]
-    clf_phase = LogisticRegression(C=1e6, max_iter=500, solver="lbfgs", random_state=SEED)
-    clf_phase.fit(train_overs[phase_cols].to_numpy(dtype=float), y_train)
-    p_phase_test = clf_phase.predict_proba(test_overs[phase_cols].to_numpy(dtype=float))[:, 1]
-    ll_phase_2024 = float(log_loss(y_test, p_phase_test, labels=[0, 1]))
+    _, _, ll_phase, brier_phase, acc_phase = fit_and_eval_subset(train_overs, test_overs, phase_cols, c_reg=1e6)
+    _, _, ll_phase_venue, brier_pv, acc_pv = fit_and_eval_subset(train_overs, test_overs, phase_cols + VENUE_FEATURES)
+    _, _, ll_phase_form, brier_pf, acc_pf = fit_and_eval_subset(train_overs, test_overs, phase_cols + FORM_FEATURES)
+    _, _, ll_phase_both, brier_pb, acc_pb = fit_and_eval_subset(train_overs, test_overs, phase_cols + VENUE_FEATURES + FORM_FEATURES)
 
-    # All-seasons phase-only baseline (2008-2025 overs where bowler type is known -> 2026 test)
+    _, _, ll_core, brier_core, acc_core = fit_and_eval_subset(train_overs, test_overs, CORE_FEATURES)
+    clf_full, p_full, ll_full, brier_full, acc_full = fit_and_eval_subset(train_overs, test_overs, ALL_FEATURES)
+
+    # All-seasons phase-only baseline
     overs_all = extract_over_decisions(balls, bat_hand, bowl_type, require_known_matchup=False)
     train_all = overs_all[overs_all["match_date"] < TEST_START_DATE]
     clf_phase_all = LogisticRegression(C=1e6, max_iter=500, solver="lbfgs", random_state=SEED)
     clf_phase_all.fit(train_all[phase_cols].to_numpy(dtype=float), train_all["y_spin"].to_numpy(dtype=int))
-    p_phase_all_test = clf_phase_all.predict_proba(test_overs[phase_cols].to_numpy(dtype=float))[:, 1]
-    ll_phase_all = float(log_loss(y_test, p_phase_all_test, labels=[0, 1]))
+    p_phase_all = clf_phase_all.predict_proba(test_overs[phase_cols].to_numpy(dtype=float))[:, 1]
+    ll_phase_all = float(log_loss(y_test, p_phase_all, labels=[0, 1]))
 
-    calibration = build_calibration_table(y_test, p_test, n_bins=5)
+    def ablation_row(ab_id: str, label: str, n_feat: int, ll: float, brier: float, acc: float) -> dict:
+        delta = ll_phase - ll
+        rel_pct = (delta / ll_phase) * 100.0 if ll_phase > 0 else 0.0
+        return {
+            "id": ab_id,
+            "label": label,
+            "featuresCount": n_feat,
+            "testLogLoss": round(ll, 5),
+            "testBrierScore": round(brier, 5),
+            "testAccuracy": round(acc, 4),
+            "deltaVsPhaseOnly": round(delta, 5),
+            "relativeLiftPct": round(rel_pct, 3),
+            "helpsOnHoldout": bool(ll < ll_phase),
+        }
 
-    fitted_balls_count = int(model_a_metrics["trainBalls"] + model_a_metrics["testBalls"])
+    ablation = [
+        ablation_row("phase_only", "Phase only", len(phase_cols), ll_phase, brier_phase, acc_phase),
+        ablation_row("plus_venue", "Phase + venue tendency", len(phase_cols + VENUE_FEATURES), ll_phase_venue, brier_pv, acc_pv),
+        ablation_row("plus_form", "Phase + recent form", len(phase_cols + FORM_FEATURES), ll_phase_form, brier_pf, acc_pf),
+        ablation_row("plus_both", "Phase + venue + form", len(phase_cols + VENUE_FEATURES + FORM_FEATURES), ll_phase_both, brier_pb, acc_pb),
+        ablation_row("core_state_matchup", "Phase + state + matchup", len(CORE_FEATURES), ll_core, brier_core, acc_core),
+        ablation_row("full_model", "Full model (state + matchup + venue + form)", len(ALL_FEATURES), ll_full, brier_full, acc_full),
+    ]
+
+    calibration = build_calibration_table(y_test, p_full, n_bins=5)
+    rel_lift_full = ((ll_phase - ll_full) / ll_phase) * 100.0 if ll_phase > 0 else 0.0
+
     features_dict = {
         name: round(float(coef), 6)
-        for name, coef in zip(FEATURE_NAMES, clf.coef_[0])
+        for name, coef in zip(ALL_FEATURES, clf_full.coef_[0])
     }
 
+    train_overs_count = int(len(train_overs))
+    train_balls_count = int(model_a_metrics["trainBalls"])
+
     coefficients_export = {
-        "schemaVersion": 1,
-        "weightsSource": f"fitted on {model_a_metrics['trainBalls']:,} train balls (2024-2025)",
+        "schemaVersion": 2,
+        "weightsSource": f"fitted on {train_overs_count:,} overs ({train_balls_count:,} balls)",
         "fitted": True,
-        "fittedOnBalls": int(model_a_metrics["trainBalls"]),
-        "fittedOnDecisions": int(len(train_overs)),
+        "fittedOnBalls": train_balls_count,
+        "fittedOnDecisions": train_overs_count,
         "seed": SEED,
+        "uiConfig": {
+            "alternativeMinShare": ALTERNATIVE_MIN_SHARE,
+            "dominantShareThreshold": DOMINANT_SHARE_THRESHOLD,
+            "recentFormMatches": RECENT_FORM_N_MATCHES,
+        },
         "modelB": {
             "description": "Logistic regression predicting P(spin) vs P(pace) at over start, fitted on 2024-2025 IPL-DATASET overs.",
-            "intercept": round(float(clf.intercept_[0]), 6),
+            "intercept": round(float(clf_full.intercept_[0]), 6),
             "temperature": 1.0,
             "features": features_dict,
             "reasonFeatureGroups": {
@@ -441,6 +608,8 @@ def main() -> None:
                 "quota": ["quota_spin_avail_diff"],
                 "recent_boundaries": ["prev_over_runs_high", "prev_over_boundaries"],
                 "set_batter": ["set_batter_score", "wickets_down"],
+                "venue": ["venue_spin_share_diff", "venue_spin_econ_diff"],
+                "form": ["avail_spin_vs_pace_econ_diff", "batter_recent_sr_diff"],
             },
         },
         "modelA": model_a_export,
@@ -461,6 +630,7 @@ def main() -> None:
             "totalBalls2024Plus": int(len(balls_2024)),
             "matches2024Plus": int(balls_2024["ID"].nunique()),
             "bothKnown2024PlusPct": round(float(b24_both.mean() * 100), 2),
+            "recentFormWindowMatches": RECENT_FORM_N_MATCHES,
             "bowlingStylesMapping": BOWLING_STYLE_MAP,
         },
         "split": {
@@ -471,15 +641,19 @@ def main() -> None:
         },
         "modelA": model_a_metrics,
         "modelB": {
-            "trainDecisions": int(len(train_overs)),
+            "trainDecisions": train_overs_count,
+            "trainBalls": train_balls_count,
             "testDecisions": int(len(test_overs)),
+            "testBalls": int(model_a_metrics["testBalls"]),
             "allSeasonsPhaseBaselineTrainDecisions": int(len(train_all)),
             "testSpinRate": round(float(y_test.mean()), 4),
-            "testLogLoss": round(ll_model, 5),
-            "baselineLogLoss": round(ll_phase_2024, 5),
+            "testLogLoss": round(ll_full, 5),
+            "baselineLogLoss": round(ll_phase, 5),
+            "relativeImprovementPct": round(rel_lift_full, 3),
             "allSeasonsPhaseBaselineLogLoss": round(ll_phase_all, 5),
-            "testBrierScore": round(brier_model, 5),
-            "testAccuracy": round(acc_model, 4),
+            "testBrierScore": round(brier_full, 5),
+            "testAccuracy": round(acc_full, 4),
+            "ablation": ablation,
             "calibration": calibration,
         },
     }
@@ -489,22 +663,15 @@ def main() -> None:
     METRICS_ROOT_PATH.write_text(json.dumps(metrics_export, indent=2) + "\n", encoding="utf-8")
     METRICS_WEB_PATH.write_text(json.dumps(metrics_export, indent=2) + "\n", encoding="utf-8")
 
-    print("\n=== MODEL B HOLD-OUT METRICS (2026 TEST SET) ===")
-    print(f"Train decisions: {len(train_overs)}, Test decisions: {len(test_overs)}")
-    print(f"Model B log-loss:                   {ll_model:.5f}")
-    print(f"Phase-only baseline (2024-25) LL:   {ll_phase_2024:.5f}")
-    print(f"Phase-only baseline (all-seasons) LL: {ll_phase_all:.5f}")
-    print(f"Brier score: {brier_model:.5f}, Accuracy: {acc_model:.4f}")
-    print("Coefficients:")
-    print(f"  intercept: {clf.intercept_[0]:.4f}")
-    for k, v in features_dict.items():
-        print(f"  {k:24s}: {v:+.4f}")
-    print("\nCalibration table:")
+    print("\n=== MODEL B HOLD-OUT ABLATION (2026 TEST SET) ===")
+    for row in ablation:
+        print(f"  {row['id']:20s}: LL={row['testLogLoss']:.5f} (delta={row['deltaVsPhaseOnly']:+.5f}, lift={row['relativeLiftPct']:+.3f}%, helps={row['helpsOnHoldout']})")
+    print(f"\nFull model Brier={brier_full:.5f}, Acc={acc_full:.4f}, Rel lift vs phase-only={rel_lift_full:+.3f}%")
+    print("Calibration table:")
     for row in calibration:
-        print(f"  {row['binLabel']:8s} n={row['count']:4d} pred={row['meanPred']:.3f} actual={row['actualRate']:.3f}")
-    print(f"\nModel A 8-class test log-loss: {model_a_metrics['testLogLoss']:.5f} vs phase baseline {model_a_metrics['phaseBaselineTestLogLoss']:.5f}")
+        flag = " [>5pp]" if row["flagOver5pp"] else ""
+        print(f"  {row['binLabel']:8s} n={row['count']:4d} pred={row['meanPred']:.3f} actual={row['actualRate']:.3f} diff={row['diffPctPts']:+.2f}pp{flag}")
     print(f"Wrote {COEFF_PATH} ({COEFF_PATH.stat().st_size} bytes)")
-    print(f"Wrote {METRICS_ROOT_PATH} and {METRICS_WEB_PATH}")
 
 
 if __name__ == "__main__":
