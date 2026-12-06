@@ -64,8 +64,9 @@ function enTemplate(facts, level) {
       quota: `Probably about the 4-over bowler limit. ${bowler} still has ${bowlerQuotaRemaining} overs left.`,
       recent_boundaries: `Probably a change after ${prevOverRuns} runs came off over ${prevOver}. ${captain} tries ${bowler} now.`,
       set_batter: `${striker} is settled on ${strikerRuns} runs off ${strikerBalls} balls. ${bowler} likely comes on for a breakthrough.`,
-      venue: `This ground usually plays well for spin. ${captain} probably brings ${bowler} on here.`,
+      venue: `This ground has played well for spin. ${captain} probably brings ${bowler} on here.`,
       form: `Recent match form likely points to ${bowler}. ${striker} faces over ${over}.`,
+      pitch: `A dry, slowing pitch likely helps spin grip and turn. ${captain} tries ${bowler} here.`,
     };
     return lines[topReasonId] || lines.phase;
   }
@@ -78,8 +79,9 @@ function enTemplate(facts, level) {
       quota: `Each bowler gets at most 4 overs, and ${bowler} still has ${bowlerQuotaRemaining} left, which likely explains this switch.${altNote}`,
       recent_boundaries: `After over ${prevOver} cost ${prevOverRuns} runs with ${prevOverBoundaries} boundaries, ${captain} probably switched to ${bowler}.${altNote}`,
       set_batter: `${striker} has ${strikerRuns} off ${strikerBalls} balls with ${runsRequired} needed in ${ballsRemaining} balls, so ${bowler} likely comes on to challenge him.${altNote}`,
-      venue: `This ground has favoured spin more than average, so ${captain} probably turns to ${bowler}.${altNote}`,
+      venue: `How this ground has played for spin likely points to ${bowler} here.${altNote}`,
       form: `Recent 5-match economy and strike-rate form likely point toward bringing on ${bowler} against ${striker}.${altNote}`,
+      pitch: `A dry, slowing surface likely helps spin grip and turn, so ${captain} probably brings on ${bowler}.${altNote}`,
     };
     return lines[topReasonId] || lines.phase;
   }
@@ -94,6 +96,7 @@ function enTemplate(facts, level) {
     set_batter: `The ${topLabel} (${striker} ${strikerRuns} off ${strikerBalls}, RRR ${rrrText}) likely drives ${bowler}'s entry (${topReasonPct}% share).${altBit}`,
     venue: `The ${topLabel} likely carries ${topReasonPct}% share behind ${bowler}'s selection in over ${over}.${altBit}`,
     form: `Pre-match ${topLabel} likely carries ${topReasonPct}% share for bringing ${bowler} on against ${striker}.${altBit}`,
+    pitch: `By domain assumption (not fitted), a dry, slowing pitch likely aids grip and turn for ${bowler} in over ${over}.${altBit}`,
   };
   return lines[topReasonId] || lines.phase;
 }
@@ -145,8 +148,9 @@ function hinglishTemplate(facts, level) {
       quota: `Har bowler ko 4 overs milte hain, aur ${bowler} ke ${bowlerQuotaRemaining} overs bache hain, shayad isliye badlaav hua.`,
       recent_boundaries: `Shayad ${bowler} ko isliye bulaya kyunki over ${prevOver} mein ${prevOverRuns} runs aaye the.`,
       set_batter: `${striker} ${strikerRuns} runs par set hain (${strikerBalls} balls). Shayad wicket lene ke liye ${bowler} aaye hain.`,
-      venue: `Is ground ka record spin ke liye achha raha hai, isliye shayad ${captain} ne ${bowler} ko bulaya.`,
+      venue: `Is ground par spin ka record achha raha hai, isliye shayad ${captain} ne ${bowler} ko bulaya.`,
       form: `Pichle 5 matches ki form dekh kar shayad ${bowler} ko over ${over} diya gaya hai.`,
+      pitch: `Sukhi aur dheemi pitch par spin ko grip aur ghumav milta hai, isliye shayad ${bowler} aaye.`,
     };
     return lines[topReasonId] || lines.phase;
   }
@@ -159,8 +163,9 @@ function hinglishTemplate(facts, level) {
       quota: `4-over limit ke hisaab se ${bowler} ke paas ${bowlerQuotaRemaining} overs bache hain, shayad isliye unhe bulaya gaya.${altNote}`,
       recent_boundaries: `Pichle over ${prevOver} mein ${prevOverRuns} runs (${prevOverBoundaries} boundaries) pade, isliye shayad ${bowler} ko laya gaya.${altNote}`,
       set_batter: `${striker} ${strikerRuns} (${strikerBalls} balls) par set hain aur ${ballsRemaining} balls mein ${runsRequired} chahiye, toh ${bowler} shayad wicket lene aaye.${altNote}`,
-      venue: `Is ground par spin record achha raha hai, isliye shayad ${captain} ne ${bowler} ko chuna.${altNote}`,
+      venue: `Is ground par spin ka record achha raha hai, isliye shayad ${captain} ne ${bowler} ko chuna.${altNote}`,
       form: `Pichle 5 matches ki form dekh kar lagta hai ki ${captain} ne ${striker} ke khilaaf ${bowler} ko laya.${altNote}`,
+      pitch: `Sukhi, dheemi surface par grip aur turn mil sakta hai, isliye shayad ${captain} ne ${bowler} ko bulaya.${altNote}`,
     };
     return lines[topReasonId] || lines.phase;
   }
@@ -175,6 +180,7 @@ function hinglishTemplate(facts, level) {
     set_batter: `Settled batter (${striker} ${strikerRuns}/${strikerBalls}, RRR ${rrrText}) likely ${bowler} ke change ko drive kar raha hai (${topReasonPct}%).${altBit}`,
     venue: `Ground ke ${topLabel} ka share shayad ${topReasonPct}% hai is over ${over} ke change mein.${altBit}`,
     form: `Pichle 5 matches ki ${topLabel} ka share shayad ${topReasonPct}% hai ${bowler} ke selection mein.${altBit}`,
+    pitch: `Domain assumption (not fitted) ke hisaab se sukhi, dheemi pitch par ${bowler} ko grip aur turn mil sakta hai (over ${over}).${altBit}`,
   };
   return lines[topReasonId] || lines.phase;
 }

@@ -158,6 +158,7 @@ def main() -> None:
         "conditions": {
             "dew": "heavy",
             "wind": "breezy",
+            "pitch": "dry",
             "source": "scripted for the demo",
         },
         "venueTendency": {

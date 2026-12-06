@@ -1,12 +1,13 @@
 import { validateExplanation, LEVEL_CAPS } from "../web/engine/validator.js";
 import { renderTemplate } from "../web/engine/templates.js";
-import { getReasonLabel } from "../web/engine/config.js";
+import { API_LIMITS, getReasonLabel } from "../web/engine/config.js";
 
-const MAX_BODY_BYTES = 16 * 1024;
-const DEFAULT_TIMEOUT_MS = 4500;
-const DEFAULT_RATE_WINDOW_MS = 60 * 1000;
-const DEFAULT_RATE_MAX = 30;
-const MAX_OUTPUT_TOKENS = 200;
+const MAX_BODY_BYTES = API_LIMITS.maxInputBytes;
+const DEFAULT_TIMEOUT_MS = API_LIMITS.timeoutMs;
+const DEFAULT_RATE_WINDOW_MS = API_LIMITS.rateLimitWindowMs;
+const DEFAULT_RATE_MAX = API_LIMITS.rateLimitMaxPerIp;
+const DEFAULT_DAILY_CAP = API_LIMITS.dailyRequestCap;
+const MAX_OUTPUT_TOKENS = API_LIMITS.maxOutputTokens;
 
 function buildPrompts(facts, level, language, llmMode, baselineTemplate) {
   const caps = LEVEL_CAPS[level] || LEVEL_CAPS.regular;
@@ -171,9 +172,11 @@ export function createExplainHandler(deps = {}) {
   const timeoutMs = deps.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   const rateWindowMs = deps.rateWindowMs ?? DEFAULT_RATE_WINDOW_MS;
   const rateMax = deps.rateMax ?? DEFAULT_RATE_MAX;
+  const dailyRequestCap = deps.dailyRequestCap ?? DEFAULT_DAILY_CAP;
 
   const cache = new Map();
   const ipBuckets = new Map();
+  let dailyBucket = { day: new Date().toISOString().slice(0, 10), count: 0 };
 
   function isRateLimited(ip) {
     const now = Date.now();
@@ -184,6 +187,18 @@ export function createExplainHandler(deps = {}) {
     }
     entry.count += 1;
     return entry.count > rateMax;
+  }
+
+  function consumeDailyQuota() {
+    const today = new Date().toISOString().slice(0, 10);
+    if (dailyBucket.day !== today) {
+      dailyBucket = { day: today, count: 0 };
+    }
+    if (dailyBucket.count >= dailyRequestCap) {
+      return false;
+    }
+    dailyBucket.count += 1;
+    return true;
   }
 
   return async function handler(req, res) {
@@ -268,6 +283,23 @@ export function createExplainHandler(deps = {}) {
     const groqModel = env.GROQ_MODEL;
     const geminiKey = env.GEMINI_API_KEY;
     const geminiModel = env.GEMINI_MODEL;
+
+    const hasAnyKey =
+      (groqKey && groqModel && !groqKey.startsWith("your_")) ||
+      (geminiKey && geminiModel && !geminiKey.startsWith("your_"));
+
+    if (hasAnyKey && !consumeDailyQuota()) {
+      res.status(200).json({
+        text: templateText,
+        reasonsUsed: defaultReasons,
+        source: "template",
+        llmMode,
+        cached: false,
+        validated: true,
+        dailyCapReached: true,
+      });
+      return;
+    }
 
     const { systemPrompt, userPrompt } = buildPrompts(facts, lvl, lang, llmMode, templateText);
     let validationRejected = false;

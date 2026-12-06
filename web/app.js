@@ -20,6 +20,7 @@ const state = {
   fallbackWeights: null,
   metrics: null,
   testSummary: null,
+  pregenerated: null,
   mode: VIEW_MODES.KEY_MOMENTS,
   ballIndex: 0,
   playing: false,
@@ -46,18 +47,20 @@ async function fetchJsonOptional(url) {
 }
 
 async function init() {
-  const [match, fallback, fitted, metrics, testSummary] = await Promise.all([
+  const [match, fallback, fitted, metrics, testSummary, pregenerated] = await Promise.all([
     fetchJsonOptional("./data/demo_match.json"),
     fetchJsonOptional("./data/fallback_weights.json"),
     fetchJsonOptional("./data/coefficients.json"),
     fetchJsonOptional("./data/metrics.json"),
     fetchJsonOptional("./data/test_summary.json"),
+    fetchJsonOptional("./data/pregenerated.json"),
   ]);
 
   state.fallbackWeights = fallback;
   state.activeWeights = isValidWeights(fitted) ? fitted : fallback;
   state.metrics = metrics;
   state.testSummary = testSummary;
+  state.pregenerated = pregenerated;
   state.timeline = buildMatchTimeline(match);
 
   const initial = createInitialViewState(state.timeline);
@@ -218,6 +221,9 @@ function renderConditionChips(snap) {
   if (cond) {
     chips.push(`Dew: ${cond.dew} (scripted)`);
     chips.push(`Wind: ${cond.wind} (scripted)`);
+    if (cond.pitch) {
+      chips.push(`Pitch: ${cond.pitch} (scripted)`);
+    }
   }
   if (state.timeline.matchMeta.venueTendency) {
     chips.push("Venue tendency (fitted weights, scripted inputs)");
@@ -372,23 +378,47 @@ async function renderDecision(decision) {
   await fetchAndShowExplanation(facts);
 }
 
+function formatProviderLabel(provider, origin) {
+  const cap = provider === "groq" ? "Groq" : provider === "gemini" ? "Gemini" : "template";
+  if (cap === "template") return "template";
+  return `${origin} (${cap})`;
+}
+
 async function fetchAndShowExplanation(facts) {
   const lvl = state.level;
   const lang = state.language;
   const templateFallback = renderTemplate(facts, lvl, lang);
 
-  if (state.templatesOnly) {
+  if (state.templatesOnly || facts.typicalChoiceOnly) {
     setExplanationOutput(templateFallback, "template");
     return;
   }
 
   const cacheKey = `${facts.decisionId}::${lvl}::${lang}`;
+
+  // 1. Check static pre-generated validated explanations first
+  const pre = state.pregenerated?.entries?.[cacheKey];
+  if (pre && pre.text) {
+    const preVerdict = validateExplanation(
+      { text: pre.text, reasons_used: pre.reasonsUsed },
+      facts,
+      { level: lvl }
+    );
+    if (preVerdict.ok) {
+      const label = formatProviderLabel(pre.provider, "pre-generated");
+      setExplanationOutput(preVerdict.text, label);
+      return;
+    }
+  }
+
+  // 2. Check in-session live cache (never label cached text as "live")
   if (state.clientCache.has(cacheKey)) {
     const cached = state.clientCache.get(cacheKey);
-    setExplanationOutput(cached.text, cached.source);
+    setExplanationOutput(cached.text, formatProviderLabel(cached.provider, "cached"));
     return;
   }
 
+  // 3. Call live serverless API only when missing from pregenerated.json
   try {
     const res = await fetch("/api/explain", {
       method: "POST",
@@ -403,11 +433,13 @@ async function fetchAndShowExplanation(facts) {
       { level: lvl }
     );
     if (verdict.ok) {
-      const entry = { text: verdict.text, source: data.source || "template" };
-      if (entry.source !== "template") {
-        state.clientCache.set(cacheKey, entry);
+      const rawSrc = data.source || "template";
+      if (rawSrc === "groq" || rawSrc === "gemini") {
+        state.clientCache.set(cacheKey, { text: verdict.text, provider: rawSrc });
+        setExplanationOutput(verdict.text, formatProviderLabel(rawSrc, "live"));
+      } else {
+        setExplanationOutput(verdict.text, "template");
       }
-      setExplanationOutput(entry.text, entry.source);
       return;
     }
   } catch {
@@ -486,6 +518,7 @@ function buildHowPanelHtml() {
     : "Not fitted yet";
 
   let ablationHtml = "";
+  let ciEvidenceNote = "";
   if (mb?.ablation?.length) {
     const abRows = mb.ablation
       .map((r) => {
@@ -494,13 +527,21 @@ function buildHowPanelHtml() {
             ? "Baseline"
             : `[${r.ci95Low >= 0 ? "+" : ""}${r.ci95Low.toFixed(4)}, ${r.ci95High >= 0 ? "+" : ""}${r.ci95High.toFixed(4)}]`;
         const exclText = r.id === "phase_only" ? "—" : r.ciExcludesZero ? "Yes" : "No";
-        return `<tr><td>${r.label}</td><td>${r.testLogLoss.toFixed(5)}</td><td>${(r.testAccuracy * 100).toFixed(1)}%</td><td>${ciText}</td><td>${exclText}</td></tr>`;
+        return `<tr><td>${r.label}</td><td>${r.testLogLoss.toFixed(5)}</td><td>${ciText}</td><td>${exclText}</td></tr>`;
       })
       .join("");
+    const nonZeroRows = mb.ablation
+      .filter((r) => r.id !== "phase_only" && r.ciExcludesZero)
+      .map((r) => r.label);
+    const nonZeroLabel =
+      nonZeroRows.length > 0
+        ? ` (${nonZeroRows.join(", ")})`
+        : " (none)";
+    ciEvidenceNote = `<p class="lift-note">Only factors whose CI excludes zero${nonZeroLabel} have measurable evidence; the others are shown because the fitted model weights them, not because held-out data proves they help.</p>`;
     ablationHtml = `
       <div class="data-table-wrap">
         <table class="data-table">
-          <thead><tr><th>Ablation (n=${mb.testDecisions})</th><th>Log-loss</th><th>Acc</th><th>95% CI vs phase</th><th>CI excl. 0</th></tr></thead>
+          <thead><tr><th>Ablation (n=${mb.testDecisions})</th><th>Log-loss</th><th>95% CI vs phase</th><th>CI excl. 0</th></tr></thead>
           <tbody>${abRows}</tbody>
         </table>
       </div>
@@ -540,12 +581,13 @@ function buildHowPanelHtml() {
       <div class="how-item" style="grid-column: span 2;"><span class="how-k">Hold-out metric</span><span class="how-v">${metricLine}</span></div>
     </div>
     <div class="lift-note">${lift.headline}</div>
+    ${ciEvidenceNote}
     ${ablationHtml}
     ${calHtml}
     <div class="how-notes">
-      <p><strong>Scope of the model:</strong> The model explains <strong>pace vs spin type, not the specific bowler</strong>.</p>
+      <p><strong>Scope of the model:</strong> The model explains <strong>pace vs spin type, not the specific bowler</strong>. The full model is active because it carries the per-factor attribution coefficients.</p>
       <p><strong>Code decides, LLM only phrases:</strong> Default paraphrase mode gently rewrites a pre-validated template. The validator checks causal hooks, banned phrases, word caps, and allow-lists.</p>
-      <p><strong>Provenance &amp; tags:</strong> Model weights are <em>from data</em> (<code>ritesh-ojha/IPL-DATASET</code>, MIT License, upstream origin unconfirmed). Venue &amp; form demo chips use <em>fitted weights, scripted inputs</em>. Match events, field shuffles, and dew/wind conditions are <em>scripted for the demo</em>; dew/wind rules are <em>assumptions, not fitted</em>.</p>
+      <p><strong>Provenance &amp; tags:</strong> Model weights are <em>from data</em> (<code>ritesh-ojha/IPL-DATASET</code>, MIT License, upstream origin unconfirmed). Venue (<em>how this ground has played for spin</em>) &amp; form demo chips use <em>fitted weights, scripted inputs</em>. Match events, field shuffles, and dew/wind/pitch conditions are <em>scripted for the demo</em>; dew/wind/pitch rules are <em>assumptions, not fitted</em>.</p>
     </div>
   `;
 }

@@ -88,7 +88,24 @@ export function evaluateDomainRules(state) {
   const rules = [];
   const dew = state.conditions?.dew;
   const wind = state.conditions?.wind;
+  const pitch = state.conditions?.pitch;
   const chosenType = state.bowlerType === "spin" ? "spin" : "pace";
+
+  if (pitch === "dry" || pitch === "slow") {
+    rules.push({
+      id: "pitch",
+      label: "Pitch condition (assumption, not fitted)",
+      text: "A dry, slowing pitch is assumed to help spin grip and turn.",
+      sourceTag: "assumption, not fitted",
+    });
+  } else if (pitch === "fresh" || pitch === "bouncy") {
+    rules.push({
+      id: "pitch",
+      label: "Pitch condition (assumption, not fitted)",
+      text: "A fresh, even-bouncing pitch is assumed to favour pace.",
+      sourceTag: "assumption, not fitted",
+    });
+  }
 
   if (dew === "heavy" && chosenType === "pace") {
     rules.push({

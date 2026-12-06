@@ -1,9 +1,18 @@
 /**
- * Shared engine configuration, cricket constants, plain labels, and causal-clause hooks.
- * All remaining display thresholds live here and are documented in README.md.
+ * Shared engine configuration, abuse limits, cricket constants, plain labels,
+ * and causal-clause hooks. All thresholds live here and are documented in README.md.
  */
 
 export const CRICKET_CONSTANTS = [4, 5, 6, 10, 20];
+
+export const API_LIMITS = {
+  rateLimitWindowMs: 60 * 1000,
+  rateLimitMaxPerIp: 30,
+  dailyRequestCap: 500,
+  maxOutputTokens: 200,
+  maxInputBytes: 16 * 1024,
+  timeoutMs: 4500,
+};
 
 export const LEVEL_CAPS = {
   newbie: { maxWords: 32, maxSentences: 2 },
@@ -49,14 +58,19 @@ export const REASON_LABELS = {
     nerd: { en: "set batter & wickets state", hinglish: "set batter & wickets state" },
   },
   venue: {
-    newbie: { en: "how this ground usually plays", hinglish: "is ground ka record" },
-    regular: { en: "ground spin tendency", hinglish: "ground ka spin record" },
-    nerd: { en: "venue spin share & economy", hinglish: "venue spin tendency" },
+    newbie: { en: "how this ground has played for spin", hinglish: "is ground par spin ka record kaisa raha hai" },
+    regular: { en: "how this ground has played for spin", hinglish: "is ground par spin ka record kaisa raha hai" },
+    nerd: { en: "venue spin tendency", hinglish: "venue spin tendency" },
   },
   form: {
     newbie: { en: "recent match form", hinglish: "pichle matches ki form" },
     regular: { en: "recent 5-match form", hinglish: "pichle 5 matches ki form" },
     nerd: { en: "rolling 5-match form", hinglish: "rolling 5-match form" },
+  },
+  pitch: {
+    newbie: { en: "dry, slowing pitch", hinglish: "sukhi aur dheemi pitch" },
+    regular: { en: "dry, slowing surface", hinglish: "sukhi, dheemi surface" },
+    nerd: { en: "pitch condition assumption", hinglish: "pitch condition assumption" },
   },
 };
 
@@ -147,13 +161,11 @@ export const REASON_HOOKS = {
   venue: [
     "ground",
     "venue",
-    "pitch",
-    "surface",
-    "record",
+    "played for spin",
+    "spin ka record",
     "spinners here",
     "average",
     "purane",
-    "usually plays",
   ],
   form: [
     "form",
@@ -165,6 +177,21 @@ export const REASON_HOOKS = {
     "last 5",
     "pichle 5",
     "haal",
+  ],
+  pitch: [
+    "pitch",
+    "surface",
+    "turn",
+    "grip",
+    "bounce",
+    "dry",
+    "slow",
+    "fresh",
+    "sukhi",
+    "dheemi",
+    "ghumav",
+    "uchhal",
+    "taza",
   ],
   dew: ["dew", "wet", "grip", "oos", "geeli"],
   wind: ["wind", "breeze", "breezy", "hawa", "drift"],
