@@ -1,10 +1,12 @@
 /**
  * Zero-dependency local HTTP dev server for /web static assets and /api/explain.
+ * Supports optional HOST env var (default 127.0.0.1; set HOST=0.0.0.0 for LAN mobile testing).
  * Loads .env if present (never prints or exposes env values).
  */
 
 import http from "node:http";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import explainHandler from "./api/explain.js";
@@ -50,6 +52,19 @@ function wrapRes(nodeRes) {
   };
 }
 
+function getLanIps() {
+  const ips = [];
+  const ifaces = os.networkInterfaces();
+  for (const entries of Object.values(ifaces)) {
+    for (const info of entries || []) {
+      if (info.family === "IPv4" && !info.internal) {
+        ips.push(info.address);
+      }
+    }
+  }
+  return ips;
+}
+
 const server = http.createServer(async (req, res) => {
   const urlPath = (req.url || "/").split("?")[0];
 
@@ -63,7 +78,6 @@ const server = http.createServer(async (req, res) => {
     return;
   }
 
-  // Serve root metrics.json if requested directly, or map static files under /web
   let relPath = urlPath === "/" ? "/index.html" : urlPath;
   let targetFile = path.normalize(path.join(WEB_DIR, relPath));
   if (!targetFile.startsWith(WEB_DIR)) {
@@ -84,6 +98,14 @@ const server = http.createServer(async (req, res) => {
 });
 
 const PORT = Number(process.env.PORT || 3000);
-server.listen(PORT, "127.0.0.1", () => {
-  console.log(`Server listening on http://127.0.0.1:${PORT}`);
+const HOST = process.env.HOST || "127.0.0.1";
+
+server.listen(PORT, HOST, () => {
+  console.log(`Server listening on http://${HOST}:${PORT}`);
+  if (HOST === "0.0.0.0") {
+    console.log(`Local URL: http://127.0.0.1:${PORT}`);
+    for (const ip of getLanIps()) {
+      console.log(`LAN URL:   http://${ip}:${PORT}`);
+    }
+  }
 });

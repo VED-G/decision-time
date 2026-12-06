@@ -145,3 +145,14 @@ test("pitch causal hook passes when pitch is allowed and rejects when pitch is a
   assert.equal(vFail.ok, false);
   assert.equal(vFail.reason, "causal_clause_unhooked");
 });
+
+test("scoring-fast set_batter hooks pass causal validation when set_batter is allowed", () => {
+  const fastEn = `${facts16.captain} likely brought ${facts16.bowler} because ${facts16.striker} is scoring fast.`;
+  const fastHi = `Over ${facts16.over} mein ${facts16.bowler} shayad isliye aaye kyunki ${facts16.striker} tez khel rahe hain.`;
+  const factsWithSetBatter = {
+    ...facts16,
+    allowedReasonIds: ["set_batter"],
+  };
+  assert.equal(validateExplanation(fastEn, factsWithSetBatter, { level: "newbie" }).ok, true);
+  assert.equal(validateExplanation(fastHi, factsWithSetBatter, { level: "newbie" }).ok, true);
+});

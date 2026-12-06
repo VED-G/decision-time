@@ -204,37 +204,60 @@ test("dew, wind, and pitch domain rules are labelled assumption, not fitted and 
   assert.equal(noPitchFacts.allowedReasonIds.includes("pitch"), false);
 });
 
-test("venue plain labels follow level-specific honest phrasing", () => {
+test("venue and set_batter plain labels follow level-specific and trigger-specific phrasing", () => {
   assert.equal(getReasonLabel("venue", "newbie", "en"), "how this ground has played for spin");
   assert.equal(getReasonLabel("venue", "regular", "en"), "how this ground has played for spin");
   assert.equal(getReasonLabel("venue", "nerd", "en"), "venue spin tendency");
+
+  assert.equal(
+    getReasonLabel("set_batter", "newbie", "en", { setBatterTrigger: "scoring_fast" }),
+    "batter scoring fast"
+  );
+  assert.equal(
+    getReasonLabel("set_batter", "newbie", "en", { setBatterTrigger: "settled" }),
+    "settled batter at the crease"
+  );
+  assert.equal(
+    getReasonLabel("set_batter", "regular", "hinglish", { setBatterTrigger: "scoring_fast" }),
+    "tez scoring aur wickets"
+  );
 });
 
-test("ALL 8 reasons (incl. pitch) + typicalChoiceOnly across ALL 3 levels x 2 languages pass validator", () => {
+test("ALL 8 reasons (incl. pitch + both set_batter triggers) + typicalChoiceOnly across ALL 3 levels x 2 languages pass validator", () => {
   const d11 = timeline.decisions.find((d) => d.id === "bowl-over-11");
   const baseRes = scoreReasons(d11, fittedWeights, fallbackWeights);
   const baseFacts = buildFacts(d11, baseRes, timeline.matchMeta);
 
   const reasonIds = ["phase", "matchup", "quota", "recent_boundaries", "set_batter", "venue", "form", "pitch"];
   for (const rid of reasonIds) {
-    const f = {
-      ...baseFacts,
-      typicalChoiceOnly: false,
-      topReasonId: rid,
-      topReasonPct: 55,
-      alternatives: rid === "phase" ? [] : [{ id: "phase", label: "stage", pct: 25 }],
-      allowedReasonIds: Array.from(new Set([rid, "phase", "dew", "pitch"])),
-      allowedNumbers: Array.from(new Set([...baseFacts.allowedNumbers, 55, 25, 5, 7.1, 139.2])),
-    };
-    for (const level of ["newbie", "regular", "nerd"]) {
-      for (const lang of ["en", "hinglish"]) {
-        const text = renderTemplate(f, level, lang);
-        const verdict = validateExplanation(text, f, { level });
-        assert.equal(
-          verdict.ok,
-          true,
-          `Template failed for reason=${rid} ${level}/${lang}: ${verdict.reason} -> ${text}`
-        );
+    const triggers = rid === "set_batter" ? ["settled", "scoring_fast"] : ["settled"];
+    for (const trig of triggers) {
+      const f = {
+        ...baseFacts,
+        typicalChoiceOnly: false,
+        setBatterTrigger: trig,
+        strikerBalls: trig === "scoring_fast" ? 11 : 32,
+        strikerRuns: trig === "scoring_fast" ? 23 : 58,
+        topReasonId: rid,
+        topReasonPct: 55,
+        alternatives: rid === "phase" ? [] : [{ id: "phase", label: "stage", pct: 25 }],
+        allowedReasonIds: Array.from(new Set([rid, "phase", "dew", "pitch"])),
+        allowedNumbers: Array.from(new Set([...baseFacts.allowedNumbers, 55, 25, 5, 7.1, 139.2, 11, 23])),
+      };
+      for (const level of ["newbie", "regular", "nerd"]) {
+        for (const lang of ["en", "hinglish"]) {
+          const text = renderTemplate(f, level, lang);
+          if (rid === "set_batter" && trig === "scoring_fast") {
+            assert.doesNotMatch(text, /\bsettled\b/i, `scoring_fast template used 'settled': ${text}`);
+            assert.doesNotMatch(text, /\bpar set\b/i, `scoring_fast template used 'par set': ${text}`);
+          }
+          const verdict = validateExplanation(text, f, { level });
+          assert.equal(
+            verdict.ok,
+            true,
+            `Template failed for reason=${rid} (${trig}) ${level}/${lang}: ${verdict.reason} -> ${text}`
+          );
+        }
       }
     }
   }

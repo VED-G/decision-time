@@ -5,12 +5,20 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { buildMatchTimeline } from "../web/engine/match_state.js";
+import { scoreReasons } from "../web/engine/reasons.js";
+import { buildFacts } from "../web/engine/facts.js";
+import { validateExplanation } from "../web/engine/validator.js";
 import {
   VIEW_MODES,
+  buildLandingPreview,
   createInitialViewState,
   findActiveDecision,
+  getDisplaySnapshot,
   getHonestMetricSummary,
   getNextDecisionBallIndex,
+  resolveRouteFromHash,
+  stepNextBall,
+  stepNextDecision,
   switchViewMode,
 } from "../web/engine/ui_controller.js";
 
@@ -19,21 +27,64 @@ const ROOT = path.resolve(__dirname, "..");
 
 const match = JSON.parse(fs.readFileSync(path.join(ROOT, "web/data/demo_match.json"), "utf8"));
 const metrics = JSON.parse(fs.readFileSync(path.join(ROOT, "metrics.json"), "utf8"));
+const fitted = JSON.parse(fs.readFileSync(path.join(ROOT, "web/data/coefficients.json"), "utf8"));
+const fallback = JSON.parse(fs.readFileSync(path.join(ROOT, "web/data/fallback_weights.json"), "utf8"));
+const pregenerated = JSON.parse(fs.readFileSync(path.join(ROOT, "web/data/pregenerated.json"), "utf8"));
 const timeline = buildMatchTimeline(match);
 
-test("default viewing mode is Key moments and starts on first real mid-innings change", () => {
+test("landing route is default and #demo opens the working app directly", () => {
+  assert.equal(resolveRouteFromHash(""), "landing");
+  assert.equal(resolveRouteFromHash("#"), "landing");
+  assert.equal(resolveRouteFromHash("#demo"), "app");
+  // Simulating browser back button from #demo to "" returns to landing
+  assert.equal(resolveRouteFromHash(""), "landing");
+});
+
+test("landing preview card reads from web/data/pregenerated.json and passes validator", () => {
+  const preview = buildLandingPreview(pregenerated, timeline, fitted, fallback);
+  assert.ok(preview);
+  assert.equal(preview.decisionId, "bowl-over-5");
+  const expectedEntry = pregenerated.entries["bowl-over-5::regular::en"];
+  assert.equal(preview.text, expectedEntry.text);
+  assert.equal(preview.sourceLabel, "pre-generated (Groq)");
+
+  const d5 = timeline.keyMoments[0];
+  const facts5 = buildFacts(d5, scoreReasons(d5, fitted, fallback, { level: "regular", language: "en" }), timeline.matchMeta);
+  const v = validateExplanation({ text: preview.text, reasons_used: expectedEntry.reasonsUsed }, facts5, { level: "regular" });
+  assert.equal(v.ok, true);
+});
+
+test("default viewing mode is Key moments, starts on Decision 1 at pre-over point, and strip matches card facts", () => {
   const initState = createInitialViewState(timeline);
   assert.equal(initState.mode, VIEW_MODES.KEY_MOMENTS);
-  const firstSnap = timeline.ballSnapshots[initState.ballIndex];
-  const decision = findActiveDecision(timeline, firstSnap, initState.mode);
+  assert.equal(initState.atDecisionPoint, true);
+
+  const snap = getDisplaySnapshot(timeline, initState);
+  const decision = findActiveDecision(timeline, snap, initState.mode);
   assert.equal(decision.decisionType, "bowling_change");
   assert.ok(decision.over >= 3);
   assert.equal(decision.keyMomentIndex, 1);
   assert.equal(decision.keyMomentTotal, timeline.keyMoments.length);
+
+  const facts = buildFacts(decision, scoreReasons(decision, fitted, fallback), timeline.matchMeta);
+  assert.equal(snap.scoreRuns, facts.scoreRuns);
+  assert.equal(snap.wicketsDown, facts.wicketsDown);
+  assert.equal(snap.ballsRemaining, facts.ballsRemaining);
+  assert.equal(snap.runsRequired, facts.runsRequired);
+  assert.equal(snap.strikerStats.runs, facts.strikerRuns);
+  assert.equal(snap.strikerStats.balls, facts.strikerBalls);
+
+  // Next ball bowls ball 1 of that over; Next decision jumps to Decision 2 at its pre-over point
+  const afterBall1 = stepNextBall(timeline, initState);
+  assert.equal(afterBall1.atDecisionPoint, false);
+  const nextDec = stepNextDecision(timeline, afterBall1);
+  assert.equal(nextDec.atDecisionPoint, true);
+  assert.ok(nextDec.ballIndex > initState.ballIndex);
 });
 
 test("Full match over-1 selection is Opening spell with no ranking or LLM call", () => {
-  const ball1 = timeline.ballSnapshots[0];
+  const fullInit = createInitialViewState(timeline, VIEW_MODES.FULL_MATCH);
+  const ball1 = getDisplaySnapshot(timeline, fullInit);
   const d1 = findActiveDecision(timeline, ball1, VIEW_MODES.FULL_MATCH);
   assert.equal(d1.decisionType, "opening_spell");
   assert.equal(d1.over, 1);
@@ -52,7 +103,7 @@ test("Next decision in Key moments jumps only between genuine mid-innings bowlin
 });
 
 test("switching viewing modes does not reset current ballIndex", () => {
-  const s1 = { mode: VIEW_MODES.KEY_MOMENTS, ballIndex: 35 };
+  const s1 = { mode: VIEW_MODES.KEY_MOMENTS, ballIndex: 35, atDecisionPoint: false };
   const s2 = switchViewMode(s1, VIEW_MODES.FULL_MATCH);
   assert.equal(s2.mode, VIEW_MODES.FULL_MATCH);
   assert.equal(s2.ballIndex, 35);
