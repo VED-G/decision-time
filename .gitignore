@@ -1,0 +1,28 @@
+# Environment & secrets
+.env
+.env.local
+.env.*.local
+!.env.example
+
+# Dependencies
+node_modules/
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# Raw downloaded dataset (never commit raw CSVs)
+pipeline/.raw_data/
+*.csv
+
+# Build & deploy outputs
+.vercel/
+.netlify/
+dist/
+
+# Local editor / OS config
+.vscode/
+.idea/
+*.swp
+.DS_Store
+Thumbs.db
