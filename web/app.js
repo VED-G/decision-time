@@ -7,10 +7,14 @@ import { evaluateOverDecision } from "./engine/sim.js";
 import { getReasonLabel } from "./engine/config.js";
 import {
   VIEW_MODES,
+  buildLandingPreview,
   createInitialViewState,
   findActiveDecision,
+  getDisplaySnapshot,
   getHonestMetricSummary,
-  getNextDecisionBallIndex,
+  resolveRouteFromHash,
+  stepNextBall,
+  stepNextDecision,
   switchViewMode,
 } from "./engine/ui_controller.js";
 
@@ -21,8 +25,11 @@ const state = {
   metrics: null,
   testSummary: null,
   pregenerated: null,
+  route: "landing",
   mode: VIEW_MODES.KEY_MOMENTS,
   ballIndex: 0,
+  atDecisionPoint: true,
+  venueFormExpanded: false,
   playing: false,
   playTimer: null,
   level: "regular",
@@ -63,25 +70,105 @@ async function init() {
   state.pregenerated = pregenerated;
   state.timeline = buildMatchTimeline(match);
 
-  const initial = createInitialViewState(state.timeline);
+  const initial = createInitialViewState(state.timeline, VIEW_MODES.KEY_MOMENTS);
   state.mode = initial.mode;
   state.ballIndex = initial.ballIndex;
+  state.atDecisionPoint = initial.atDecisionPoint;
 
   bindEvents();
+  renderLandingPreview();
   renderSystemPanel();
-  renderCurrentBall();
+  syncRouteFromHash(false);
+}
+
+function renderLandingPreview() {
+  const preview = buildLandingPreview(
+    state.pregenerated,
+    state.timeline,
+    state.activeWeights,
+    state.fallbackWeights
+  );
+  if (!preview) return;
+  el("previewHeadline").textContent = preview.headline;
+  el("previewText").textContent = preview.text;
+  el("previewSourceBadge").textContent = `Source: ${preview.sourceLabel}`;
+  el("previewReasonBadge").textContent = `Top factor: ${preview.topReasonLabel} (${preview.topReasonPct}%)`;
+}
+
+function syncRouteFromHash(moveFocus = true) {
+  const nextRoute = resolveRouteFromHash(window.location.hash);
+  state.route = nextRoute;
+  const isApp = nextRoute === "app";
+  el("landingScreen").classList.toggle("hidden", isApp);
+  el("appScreen").classList.toggle("hidden", !isApp);
+
+  if (isApp) {
+    renderCurrentBall();
+    if (moveFocus) {
+      el("appHeading").focus();
+    }
+  } else {
+    stopPlay();
+  }
+}
+
+function openDemoApp({ openHowPanel = false } = {}) {
+  const initView = createInitialViewState(state.timeline, VIEW_MODES.KEY_MOMENTS);
+  state.mode = initView.mode;
+  state.ballIndex = initView.ballIndex;
+  state.atDecisionPoint = initView.atDecisionPoint;
+
+  el("modeKeyBtn").classList.add("active");
+  el("modeFullBtn").classList.remove("active");
+  el("modeHeaderPill").textContent = "Key moments";
+
+  if (window.location.hash !== "#demo") {
+    window.location.hash = "#demo";
+  } else {
+    syncRouteFromHash(true);
+  }
+
+  if (openHowPanel) {
+    const mobileHow = el("howPanel");
+    if (mobileHow) mobileHow.open = true;
+    const target =
+      window.innerWidth >= 1024 ? el("desktopHowDock") : el("howPanel");
+    target?.scrollIntoView({ behavior: "auto", block: "start" });
+  }
+}
+
+function toggleTheme() {
+  const root = document.documentElement;
+  const next = root.getAttribute("data-theme") === "dark" ? "light" : "dark";
+  root.setAttribute("data-theme", next);
+  for (const icon of document.querySelectorAll(".icon-moon")) {
+    icon.classList.toggle("hidden", next === "dark");
+  }
+  for (const icon of document.querySelectorAll(".icon-sun")) {
+    icon.classList.toggle("hidden", next !== "dark");
+  }
 }
 
 function bindEvents() {
-  el("themeToggle").addEventListener("click", () => {
-    const root = document.documentElement;
-    const next = root.getAttribute("data-theme") === "dark" ? "light" : "dark";
-    root.setAttribute("data-theme", next);
-    el("themeIconMoon").classList.toggle("hidden", next === "dark");
-    el("themeIconSun").classList.toggle("hidden", next !== "dark");
+  window.addEventListener("hashchange", () => syncRouteFromHash(true));
+
+  el("themeToggle").addEventListener("click", toggleTheme);
+  el("landingThemeToggle").addEventListener("click", toggleTheme);
+
+  el("tryDemoBtn").addEventListener("click", () => openDemoApp({ openHowPanel: false }));
+  el("landingHowBtn").addEventListener("click", () => openDemoApp({ openHowPanel: true }));
+  el("skipIntroLink").addEventListener("click", (e) => {
+    e.preventDefault();
+    openDemoApp({ openHowPanel: false });
   });
 
-  // Settings bottom sheet
+  el("expandChipsBtn").addEventListener("click", () => {
+    state.venueFormExpanded = !state.venueFormExpanded;
+    el("venueFormChips").classList.toggle("hidden", !state.venueFormExpanded);
+    el("expandChipsBtn").setAttribute("aria-expanded", String(state.venueFormExpanded));
+    el("expandChipsBtn").textContent = state.venueFormExpanded ? "Venue & form ▴" : "Venue & form ▾";
+  });
+
   const openSheet = () => {
     el("sheetBackdrop").classList.remove("hidden");
     el("settingsSheet").classList.remove("hidden");
@@ -96,7 +183,6 @@ function bindEvents() {
   el("closeSheetBtn").addEventListener("click", closeSheet);
   el("sheetBackdrop").addEventListener("click", closeSheet);
 
-  // Playback
   el("nextBallBtn").addEventListener("click", () => {
     stopPlay();
     stepBall();
@@ -114,23 +200,23 @@ function bindEvents() {
 
   el("resetBtn").addEventListener("click", () => {
     stopPlay();
-    if (state.mode === VIEW_MODES.KEY_MOMENTS) {
-      const initView = createInitialViewState(state.timeline);
-      state.ballIndex = initView.ballIndex;
-    } else {
-      state.ballIndex = 0;
-    }
+    const initView = createInitialViewState(state.timeline, state.mode);
+    state.ballIndex = initView.ballIndex;
+    state.atDecisionPoint = initView.atDecisionPoint;
     el("breakItResult").classList.add("hidden");
     renderCurrentBall();
     closeSheet();
   });
 
-  // Mode segmented buttons (never resets ballIndex unexpectedly!)
   for (const btn of [el("modeKeyBtn"), el("modeFullBtn")]) {
     btn.addEventListener("click", () => {
-      const updated = switchViewMode({ mode: state.mode, ballIndex: state.ballIndex }, btn.dataset.mode);
+      const updated = switchViewMode(
+        { mode: state.mode, ballIndex: state.ballIndex, atDecisionPoint: state.atDecisionPoint },
+        btn.dataset.mode
+      );
       state.mode = updated.mode;
       state.ballIndex = updated.ballIndex;
+      state.atDecisionPoint = updated.atDecisionPoint;
       el("modeKeyBtn").classList.toggle("active", state.mode === VIEW_MODES.KEY_MOMENTS);
       el("modeFullBtn").classList.toggle("active", state.mode === VIEW_MODES.FULL_MATCH);
       el("modeHeaderPill").textContent =
@@ -140,7 +226,6 @@ function bindEvents() {
     });
   }
 
-  // Level segmented buttons
   for (const btn of document.querySelectorAll(".level-btn")) {
     btn.addEventListener("click", () => {
       state.level = btn.dataset.level;
@@ -151,7 +236,6 @@ function bindEvents() {
     });
   }
 
-  // Language buttons
   for (const btn of [el("langEnBtn"), el("langHiBtn")]) {
     btn.addEventListener("click", () => {
       state.language = btn.dataset.lang;
@@ -170,13 +254,15 @@ function bindEvents() {
 }
 
 function startPlay() {
-  if (state.ballIndex >= state.timeline.ballSnapshots.length - 1) {
-    state.ballIndex = 0;
+  if (state.ballIndex >= state.timeline.ballSnapshots.length - 1 && !state.atDecisionPoint) {
+    const initView = createInitialViewState(state.timeline, state.mode);
+    state.ballIndex = initView.ballIndex;
+    state.atDecisionPoint = initView.atDecisionPoint;
   }
   state.playing = true;
   el("playBtn").textContent = "Pause";
   state.playTimer = setInterval(() => {
-    if (state.ballIndex >= state.timeline.ballSnapshots.length - 1) {
+    if (state.ballIndex >= state.timeline.ballSnapshots.length - 1 && !state.atDecisionPoint) {
       stopPlay();
       return;
     }
@@ -194,15 +280,24 @@ function stopPlay() {
 }
 
 function stepBall() {
-  if (state.ballIndex < state.timeline.ballSnapshots.length - 1) {
-    state.ballIndex += 1;
-    renderCurrentBall();
-  }
+  const next = stepNextBall(state.timeline, {
+    mode: state.mode,
+    ballIndex: state.ballIndex,
+    atDecisionPoint: state.atDecisionPoint,
+  });
+  state.ballIndex = next.ballIndex;
+  state.atDecisionPoint = next.atDecisionPoint;
+  renderCurrentBall();
 }
 
 function stepToNextDecision() {
-  const nextIdx = getNextDecisionBallIndex(state.timeline, state.ballIndex, state.mode);
-  state.ballIndex = nextIdx;
+  const next = stepNextDecision(state.timeline, {
+    mode: state.mode,
+    ballIndex: state.ballIndex,
+    atDecisionPoint: state.atDecisionPoint,
+  });
+  state.ballIndex = next.ballIndex;
+  state.atDecisionPoint = next.atDecisionPoint;
   renderCurrentBall();
 }
 
@@ -211,43 +306,58 @@ function formatBallDesc(ev) {
   if (ev.extraType) return `${ev.runsBatter + ev.runsExtras} (${ev.extraType})`;
   if (ev.runsBatter === 4) return "FOUR (4 runs).";
   if (ev.runsBatter === 6) return "SIX (6 runs).";
-  if (ev.runsBatter === 0) return "Dot ball (0).";
+  if (ev.runsBatter === 0) return "Dot (0).";
   return `${ev.runsBatter} run${ev.runsBatter === 1 ? "" : "s"}.`;
 }
 
 function renderConditionChips(snap) {
-  const chips = [];
   const cond = state.timeline.matchMeta.conditions;
+  const compactEl = el("conditionsCompact");
+  compactEl.innerHTML = "";
+
   if (cond) {
-    chips.push(`Dew: ${cond.dew} (scripted)`);
-    chips.push(`Wind: ${cond.wind} (scripted)`);
-    if (cond.pitch) {
-      chips.push(`Pitch: ${cond.pitch} (scripted)`);
+    const condChips = [
+      `Dew: ${cond.dew} (scripted)`,
+      `Wind: ${cond.wind} (scripted)`,
+    ];
+    if (cond.pitch) condChips.push(`Pitch: ${cond.pitch} (scripted)`);
+    for (const text of condChips) {
+      const span = document.createElement("span");
+      span.className = "cond-chip";
+      span.textContent = text;
+      compactEl.appendChild(span);
     }
   }
+
+  const expandedChips = [];
   if (state.timeline.matchMeta.venueTendency) {
-    chips.push("Venue tendency (fitted weights, scripted inputs)");
+    expandedChips.push("Venue tendency (fitted weights, scripted inputs)");
   }
   if (snap.strikerRecentSr !== null && snap.strikerRecentSr !== undefined) {
-    chips.push(`${snap.striker} SR ${snap.strikerRecentSr} (fitted weights, scripted inputs)`);
+    expandedChips.push(`${snap.striker} SR ${snap.strikerRecentSr} (fitted weights, scripted inputs)`);
   }
   if (snap.bowlerRecentEcon !== null && snap.bowlerRecentEcon !== undefined) {
-    chips.push(`${snap.bowler} econ ${snap.bowlerRecentEcon} (fitted weights, scripted inputs)`);
+    expandedChips.push(`${snap.bowler} econ ${snap.bowlerRecentEcon} (fitted weights, scripted inputs)`);
   }
-  const container = el("conditionsChips");
-  container.innerHTML = "";
-  for (const text of chips) {
+
+  const vfEl = el("venueFormChips");
+  vfEl.innerHTML = "";
+  for (const text of expandedChips) {
     const span = document.createElement("span");
     span.className = "cond-chip";
     span.textContent = text;
-    container.appendChild(span);
+    vfEl.appendChild(span);
   }
 }
 
 function renderCurrentBall() {
-  const snaps = state.timeline.ballSnapshots;
+  const viewState = {
+    mode: state.mode,
+    ballIndex: state.ballIndex,
+    atDecisionPoint: state.atDecisionPoint,
+  };
+  const snap = getDisplaySnapshot(state.timeline, viewState);
   const meta = state.timeline.matchMeta;
-  const snap = snaps[state.ballIndex];
 
   el("phaseBadge").textContent = snap.phase[0].toUpperCase() + snap.phase.slice(1);
   el("scoreDisplay").textContent = `${snap.scoreRuns}/${snap.wicketsDown}`;
@@ -259,39 +369,45 @@ function renderCurrentBall() {
 
   el("strikerDisplay").textContent = `${snap.striker} ${snap.strikerStats.runs}*(${snap.strikerStats.balls})`;
   el("bowlerDisplay").textContent = `${snap.bowler} (${snap.bowlerType})`;
-  el("lastBallText").textContent = `Ov ${snap.over}.${snap.ball}: ${snap.bowler} to ${snap.event.batter} — ${formatBallDesc(snap.event)}`;
+
+  if (snap.isDecisionPoint) {
+    el("lastBallText").textContent = snap.lastBallLabel;
+  } else if (snap.event) {
+    el("lastBallText").textContent = `Ov ${snap.over}.${snap.ball}: ${formatBallDesc(snap.event)}`;
+  }
 
   renderConditionChips(snap);
 
   const activeDecision = findActiveDecision(state.timeline, snap, state.mode);
   if (activeDecision) {
-    renderDecision(activeDecision);
+    renderDecision(activeDecision, snap.isDecisionPoint);
   }
 
-  const overSummary = state.timeline.overSummaries.find((o) => o.afterSeq === snap.seq);
-  if (overSummary) {
-    renderOverOutcome(overSummary);
-  } else {
-    el("overOutcomeCard").classList.add("hidden");
+  if (!snap.isDecisionPoint) {
+    const overSummary = state.timeline.overSummaries.find((o) => o.afterSeq === snap.seq);
+    if (overSummary) {
+      renderOverOutcome(overSummary);
+      return;
+    }
   }
+  el("overOutcomeCard").classList.add("hidden");
 }
 
-async function renderDecision(decision) {
+async function renderDecision(decision, isAtStart = false) {
   if (decision.decisionType === "opening_spell") {
     state.currentDecision = decision;
     state.currentFacts = null;
     el("decisionCounterBadge").classList.add("hidden");
     el("decisionTypeBadge").textContent = "Opening spell";
     el("decisionTypeBadge").className = "badge badge-weights";
-    el("sourceBadge").textContent = "Source: none";
     el("weightsBadge").textContent = "No model call";
-    el("decisionHeadline").textContent = `Over ${decision.over}: ${decision.bowler} opens the bowling (${decision.bowlerStyleLabel})`;
+    el("decisionHeadline").textContent = `Start of over ${decision.over}: ${decision.bowler} opens (${decision.bowlerStyleLabel})`;
     el("explanationText").textContent = "Opening spell — no bowling-change choice to explain yet.";
     el("whySection").classList.add("hidden");
     el("domainRulesBox").classList.add("hidden");
     el("breakItBtn").disabled = true;
     el("breakItResult").classList.add("hidden");
-    el("howExplainSource").textContent = "none (opening spell)";
+    setExplanationOutput("Opening spell — no bowling-change choice to explain yet.", "none (opening spell)");
     return;
   }
 
@@ -301,14 +417,13 @@ async function renderDecision(decision) {
     el("decisionCounterBadge").classList.add("hidden");
     el("decisionTypeBadge").textContent = "Demo-scripted";
     el("decisionTypeBadge").className = "badge badge-scripted";
-    el("sourceBadge").textContent = "Source: scripted";
     el("weightsBadge").textContent = "No fielder data";
     el("decisionHeadline").textContent = `Over ${decision.over}: ${decision.title}`;
-    el("explanationText").textContent = renderFieldShuffleText(decision, state.language);
     el("whySection").classList.add("hidden");
     el("domainRulesBox").classList.add("hidden");
     el("breakItBtn").disabled = true;
     el("breakItResult").classList.add("hidden");
+    setExplanationOutput(renderFieldShuffleText(decision, state.language), "scripted");
     return;
   }
 
@@ -330,7 +445,10 @@ async function renderDecision(decision) {
   el("decisionTypeBadge").textContent = "Inference";
   el("decisionTypeBadge").className = "badge badge-inference";
   el("weightsBadge").textContent = `Weights: ${reasonResult.weightsSource}`;
-  el("decisionHeadline").textContent = `Over ${decision.over}: ${state.timeline.matchMeta.captain} brings on ${decision.bowler} (${decision.bowlerStyleLabel})`;
+  const prefix = isAtStart ? `Start of over ${decision.over}` : `Over ${decision.over}`;
+  el("decisionHeadline").textContent = `${prefix}: ${state.timeline.matchMeta.captain} brings on ${decision.bowler} (${decision.bowlerStyleLabel})`;
+
+  const labelCtx = { setBatterTrigger: facts.setBatterTrigger };
 
   if (reasonResult.typicalChoiceOnly) {
     el("whySection").classList.remove("hidden");
@@ -345,7 +463,8 @@ async function renderDecision(decision) {
     el("topReasonLabel").textContent = getReasonLabel(
       reasonResult.topReason.id,
       state.level,
-      state.language
+      state.language,
+      labelCtx
     );
     const pct = Math.round(reasonResult.modelShare * 100);
     el("confidenceBarFill").style.width = `${pct}%`;
@@ -359,7 +478,7 @@ async function renderDecision(decision) {
       el("mostlySingleNote").classList.add("hidden");
       const alt = reasonResult.shownAlternatives[0];
       el("alternativesBlock").classList.remove("hidden");
-      el("alternativeItem").textContent = `${getReasonLabel(alt.id, state.level, state.language)} (${alt.pct}%)`;
+      el("alternativeItem").textContent = `${getReasonLabel(alt.id, state.level, state.language, labelCtx)} (${alt.pct}%)`;
     }
   }
 
@@ -396,7 +515,6 @@ async function fetchAndShowExplanation(facts) {
 
   const cacheKey = `${facts.decisionId}::${lvl}::${lang}`;
 
-  // 1. Check static pre-generated validated explanations first
   const pre = state.pregenerated?.entries?.[cacheKey];
   if (pre && pre.text) {
     const preVerdict = validateExplanation(
@@ -405,20 +523,17 @@ async function fetchAndShowExplanation(facts) {
       { level: lvl }
     );
     if (preVerdict.ok) {
-      const label = formatProviderLabel(pre.provider, "pre-generated");
-      setExplanationOutput(preVerdict.text, label);
+      setExplanationOutput(preVerdict.text, formatProviderLabel(pre.provider, "pre-generated"));
       return;
     }
   }
 
-  // 2. Check in-session live cache (never label cached text as "live")
   if (state.clientCache.has(cacheKey)) {
     const cached = state.clientCache.get(cacheKey);
     setExplanationOutput(cached.text, formatProviderLabel(cached.provider, "cached"));
     return;
   }
 
-  // 3. Call live serverless API only when missing from pregenerated.json
   try {
     const res = await fetch("/api/explain", {
       method: "POST",
@@ -453,18 +568,19 @@ function setExplanationOutput(text, source) {
   el("explanationText").textContent = text;
   el("sourceBadge").textContent = `Source: ${source}`;
   state.lastExplanationSource = source;
-  const srcEl = el("howExplainSource");
-  if (srcEl) srcEl.textContent = source;
+  for (const node of document.querySelectorAll(".how-explain-source")) {
+    node.textContent = source;
+  }
 }
 
 function refreshCurrentDecisionText() {
   if (!state.currentDecision) return;
   if (state.currentDecision.decisionType === "opening_spell") return;
   if (state.currentDecision.decisionType === "field_shuffle") {
-    el("explanationText").textContent = renderFieldShuffleText(state.currentDecision, state.language);
+    setExplanationOutput(renderFieldShuffleText(state.currentDecision, state.language), "scripted");
     return;
   }
-  renderDecision(state.currentDecision);
+  renderDecision(state.currentDecision, state.atDecisionPoint);
 }
 
 function handleTryToBreakIt() {
@@ -533,10 +649,7 @@ function buildHowPanelHtml() {
     const nonZeroRows = mb.ablation
       .filter((r) => r.id !== "phase_only" && r.ciExcludesZero)
       .map((r) => r.label);
-    const nonZeroLabel =
-      nonZeroRows.length > 0
-        ? ` (${nonZeroRows.join(", ")})`
-        : " (none)";
+    const nonZeroLabel = nonZeroRows.length > 0 ? ` (${nonZeroRows.join(", ")})` : " (none)";
     ciEvidenceNote = `<p class="lift-note">Only factors whose CI excludes zero${nonZeroLabel} have measurable evidence; the others are shown because the fitted model weights them, not because held-out data proves they help.</p>`;
     ablationHtml = `
       <div class="data-table-wrap">
@@ -576,7 +689,7 @@ function buildHowPanelHtml() {
     <div class="how-grid">
       <div class="how-item"><span class="how-k">Viewing mode</span><span class="how-v">${modeLabel}</span></div>
       <div class="how-item"><span class="how-k">Active weights</span><span class="how-v">${wLabel}</span></div>
-      <div class="how-item"><span class="how-k">Explanation source</span><span id="howExplainSource" class="how-v">${state.lastExplanationSource}</span></div>
+      <div class="how-item"><span class="how-k">Explanation source</span><span class="how-v how-explain-source">${state.lastExplanationSource}</span></div>
       <div class="how-item"><span class="how-k">Tests passed</span><span class="how-v">${testText}</span></div>
       <div class="how-item" style="grid-column: span 2;"><span class="how-k">Hold-out metric</span><span class="how-v">${metricLine}</span></div>
     </div>

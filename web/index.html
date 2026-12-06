@@ -14,20 +14,68 @@
     </div>
   </header>
 
-  <div class="desktop-grid">
+  <!-- Landing Screen ("/") -->
+  <section id="landingScreen" class="landing-shell screen-enter" aria-label="Introduction">
+    <div class="landing-top-row">
+      <span class="brand-tag">Why Did He Do That?</span>
+      <button id="landingThemeToggle" type="button" class="icon-btn" aria-label="Toggle light or dark theme" title="Toggle theme">
+        <svg class="icon-moon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+          <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/>
+        </svg>
+        <svg class="icon-sun hidden" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+          <circle cx="12" cy="12" r="5"/>
+          <path d="M12 1v2M12 21v2M4.22 4.22l1.42 1.42M18.36 18.36l1.42 1.42M1 12h2M21 12h2M4.22 19.78l1.42-1.42M18.36 5.64l1.42-1.42"/>
+        </svg>
+      </button>
+    </div>
+
+    <div class="landing-hero">
+      <h1 class="landing-headline">Ever seen a bowling change and wondered why?</h1>
+      <p class="landing-subhead">Plain-language T20 tactical explanations backed by data, at your level.</p>
+
+      <div class="landing-actions">
+        <button id="tryDemoBtn" type="button" class="btn btn-primary landing-cta">Try the demo</button>
+        <button id="landingHowBtn" type="button" class="btn btn-secondary">How it works</button>
+      </div>
+    </div>
+
+    <article id="landingPreviewCard" class="card preview-card" aria-label="Example decision preview">
+      <div class="card-top-badges">
+        <span class="badge badge-inference">Inference</span>
+        <span id="previewSourceBadge" class="badge badge-source">Source: loading…</span>
+        <span id="previewReasonBadge" class="badge badge-weights">Top factor: —</span>
+      </div>
+      <h2 id="previewHeadline" class="preview-headline">Loading example decision…</h2>
+      <p id="previewText" class="preview-text"></p>
+    </article>
+
+    <ul class="trust-list" aria-label="Design principles">
+      <li><strong>Code decides, AI only phrases</strong></li>
+      <li><strong>Always a likely reason, never a fact</strong></li>
+      <li><strong>Simulated match, fictional players</strong></li>
+    </ul>
+
+    <footer class="landing-footer">
+      <p class="footer-credit">Data: <code>ritesh-ojha/IPL-DATASET</code> (MIT License; upstream origin unconfirmed). Built with AI assistance using Google Antigravity (Gemini).</p>
+      <a id="skipIntroLink" href="#demo" class="skip-link">Skip intro</a>
+    </footer>
+  </section>
+
+  <!-- Working App ("/#demo") -->
+  <div id="appScreen" class="desktop-grid hidden screen-enter">
     <main class="phone-frame" aria-label="Match explainer">
       <!-- Slim Top Header -->
       <div class="slim-header">
         <div class="header-titles">
-          <h1 class="app-title">Why Did He Do That?</h1>
+          <h1 id="appHeading" class="app-title" tabindex="-1">Why Did He Do That?</h1>
           <span id="modeHeaderPill" class="mode-pill">Key moments</span>
         </div>
         <div class="header-icons">
           <button id="themeToggle" type="button" class="icon-btn" aria-label="Toggle light or dark theme" title="Toggle theme">
-            <svg id="themeIconMoon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+            <svg class="icon-moon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
               <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/>
             </svg>
-            <svg id="themeIconSun" class="hidden" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+            <svg class="icon-sun hidden" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
               <circle cx="12" cy="12" r="5"/>
               <path d="M12 1v2M12 21v2M4.22 4.22l1.42 1.42M18.36 18.36l1.42 1.42M1 12h2M21 12h2M4.22 19.78l1.42-1.42M18.36 5.64l1.42-1.42"/>
             </svg>
@@ -41,7 +89,7 @@
         </div>
       </div>
 
-      <!-- Compact Match Strip (~4 lines) -->
+      <!-- Compact ~3-line Match Strip -->
       <section class="card match-strip" aria-label="Match scoreboard">
         <div class="strip-line1">
           <div class="score-inline">
@@ -56,11 +104,18 @@
           <span id="strikerDisplay" class="strip-player">Striker: —</span>
           <span class="strip-sep" aria-hidden="true">•</span>
           <span id="bowlerDisplay" class="strip-player">Bowler: —</span>
+          <span class="strip-sep" aria-hidden="true">•</span>
+          <span id="lastBallText" class="strip-status">Start of over 5</span>
         </div>
 
-        <div id="lastBallText" class="strip-line3">Loading match…</div>
+        <div class="strip-line3-cond">
+          <div id="conditionsCompact" class="cond-summary"></div>
+          <button id="expandChipsBtn" type="button" class="expand-chip-btn" aria-expanded="false" aria-controls="venueFormChips">
+            Venue &amp; form ▾
+          </button>
+        </div>
 
-        <div id="conditionsChips" class="chips-row" aria-label="Conditions and recent form"></div>
+        <div id="venueFormChips" class="chips-row hidden" aria-label="Venue tendency and recent form"></div>
       </section>
 
       <!-- Hero Decision Card -->
@@ -120,13 +175,13 @@
         <div id="breakItResult" class="break-result hidden" role="status"></div>
       </section>
 
-      <!-- Collapsible How-It-Works (inside phone column on <1024px, moved/docked beside on >=1024px) -->
+      <!-- Collapsible How-It-Works -->
       <details id="howPanel" class="card how-panel mobile-how">
         <summary class="how-summary">How it works &amp; model metrics</summary>
         <div id="howPanelBody"></div>
       </details>
 
-      <!-- Sticky Bottom Action Bar (48px controls) -->
+      <!-- Sticky Bottom Action Bar (48px controls + safe-area inset) -->
       <nav class="sticky-bar" aria-label="Match playback controls">
         <button id="nextBallBtn" type="button" class="bar-btn bar-btn-secondary">Next ball</button>
         <button id="nextDecisionBtn" type="button" class="bar-btn bar-btn-primary">Next decision</button>

@@ -227,6 +227,32 @@ export function buildMatchTimeline(match) {
       batterRecentSrDiff,
       hasFormData: Boolean(recentForm),
       futurePlayers,
+      preOverSnapshot: {
+        over,
+        isDecisionPoint: true,
+        scoreRuns,
+        wicketsDown,
+        legalBalls,
+        oversDisplay: `${over - 1}.0`,
+        runsRequired,
+        ballsRemaining,
+        requiredRate: Number(requiredRate.toFixed(2)),
+        phase,
+        striker,
+        strikerStats: { ...strikerStat },
+        nonStriker,
+        nonStrikerStats: { ...ensureBatter(nonStriker) },
+        bowler,
+        bowlerType: bowlerInfo.bowlingType,
+        bowlerRecentEcon,
+        strikerRecentSr,
+        prevOverBowler,
+        prevOverRuns,
+        lastBallLabel:
+          over === 1
+            ? "Start of over 1 — opening spell"
+            : `Start of over ${over} — ${prevOverBowler} conceded ${prevOverRuns} in over ${over - 1}`,
+      },
     };
 
     if (isOpeningSpell) {
