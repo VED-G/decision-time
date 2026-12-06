@@ -1,0 +1,13 @@
+{
+  "name": "why-did-he-do-that",
+  "version": "1.0.0",
+  "description": "Live-match cricket captain decision explainer with code-first reasoning and strict LLM fact validation.",
+  "type": "module",
+  "scripts": {
+    "dev": "node dev_server.js",
+    "test": "node tests/run_all.js"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  }
+}

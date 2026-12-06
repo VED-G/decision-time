@@ -1,0 +1,40 @@
+{
+  "schemaVersion": 1,
+  "weightsSource": "demo assumptions",
+  "fitted": false,
+  "fittedOnBalls": 0,
+  "fittedOnDecisions": 0,
+  "modelB": {
+    "description": "Hand-set Tier 1 rule weights predicting log-odds of spin vs pace (+ favors spin, - favors pace).",
+    "intercept": -0.35,
+    "temperature": 1.0,
+    "features": {
+      "phase_middle": 1.35,
+      "phase_death": -1.45,
+      "wickets_down": 0.08,
+      "req_rate_excess": -0.06,
+      "striker_lhb": 0.45,
+      "quota_spin_avail_diff": 0.95,
+      "prev_over_runs_high": 0.55,
+      "prev_over_boundaries": 0.35,
+      "set_batter_score": 0.45
+    },
+    "reasonFeatureGroups": {
+      "phase": ["phase_middle", "phase_death"],
+      "matchup": ["striker_lhb"],
+      "quota": ["quota_spin_avail_diff"],
+      "recent_boundaries": ["prev_over_runs_high", "prev_over_boundaries"],
+      "set_batter": ["set_batter_score", "wickets_down"]
+    }
+  },
+  "modelA": {
+    "description": "Hand-set baseline outcome probabilities by phase x bowlerType x batterHand (overridden in Tier 2).",
+    "outcomes": ["dot", "1", "2", "3", "4", "6", "wicket", "extra"],
+    "phaseBaseline": {
+      "powerplay": { "dot": 0.38, "1": 0.30, "2": 0.06, "3": 0.01, "4": 0.14, "6": 0.05, "wicket": 0.04, "extra": 0.02 },
+      "middle": { "dot": 0.31, "1": 0.40, "2": 0.07, "3": 0.01, "4": 0.10, "6": 0.05, "wicket": 0.04, "extra": 0.02 },
+      "death": { "dot": 0.25, "1": 0.33, "2": 0.08, "3": 0.01, "4": 0.13, "6": 0.10, "wicket": 0.07, "extra": 0.03 }
+    },
+    "cells": {}
+  }
+}

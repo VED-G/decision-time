@@ -1,0 +1,197 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+import { createExplainHandler } from "../api/explain.js";
+import { buildMatchTimeline } from "../web/engine/match_state.js";
+import { scoreReasons } from "../web/engine/reasons.js";
+import { buildFacts } from "../web/engine/facts.js";
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const ROOT = path.resolve(__dirname, "..");
+
+const match = JSON.parse(fs.readFileSync(path.join(ROOT, "web/data/demo_match.json"), "utf8"));
+const fallbackWeights = JSON.parse(fs.readFileSync(path.join(ROOT, "web/data/fallback_weights.json"), "utf8"));
+const timeline = buildMatchTimeline(match);
+const d5 = timeline.decisions.find((d) => d.id === "bowl-over-5");
+const facts5 = buildFacts(d5, scoreReasons(d5, fallbackWeights), timeline.matchMeta);
+
+function mockRes() {
+  const out = { statusCode: 200, body: null };
+  return {
+    status(code) {
+      out.statusCode = code;
+      return this;
+    },
+    json(obj) {
+      out.body = obj;
+      return this;
+    },
+    out,
+  };
+}
+
+function makeReq(body, ip = "127.0.0.1") {
+  return {
+    method: "POST",
+    headers: { "x-forwarded-for": ip },
+    body,
+  };
+}
+
+test("no API keys -> falls back cleanly to template", async () => {
+  const handler = createExplainHandler({
+    getEnv: () => ({}),
+    fetchImpl: async () => {
+      throw new Error("Should not call fetch without keys");
+    },
+  });
+  const res = mockRes();
+  await handler(makeReq({ facts: facts5, level: "regular", language: "en" }), res);
+  assert.equal(res.out.statusCode, 200);
+  assert.equal(res.out.body.source, "template");
+  assert.equal(res.out.body.validated, true);
+});
+
+test("templatesOnly flag skips providers even when keys exist", async () => {
+  let called = false;
+  const handler = createExplainHandler({
+    getEnv: () => ({
+      GROQ_API_KEY: "test-key",
+      GROQ_MODEL: "test-model",
+    }),
+    fetchImpl: async () => {
+      called = true;
+      throw new Error("Should not be called");
+    },
+  });
+  const res = mockRes();
+  await handler(makeReq({ facts: facts5, level: "newbie", language: "hinglish", templatesOnly: true }), res);
+  assert.equal(called, false);
+  assert.equal(res.out.statusCode, 200);
+  assert.equal(res.out.body.source, "template");
+});
+
+test("Groq failure falls back to Gemini, and Groq+Gemini failures fall back to template", async () => {
+  const handlerGroqFailGeminiOk = createExplainHandler({
+    getEnv: () => ({
+      GROQ_API_KEY: "g-key",
+      GROQ_MODEL: "g-model",
+      GEMINI_API_KEY: "gem-key",
+      GEMINI_MODEL: "gem-model",
+    }),
+    fetchImpl: async (url) => {
+      if (url.includes("groq.com")) {
+        return { ok: false, status: 500 };
+      }
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          candidates: [
+            {
+              content: {
+                parts: [
+                  {
+                    text: `${facts5.captain} likely brought on ${facts5.bowler} in over ${facts5.over} after ${facts5.prevOverRuns} runs in over ${facts5.prevOver}.`,
+                  },
+                ],
+              },
+            },
+          ],
+        }),
+      };
+    },
+  });
+  const res1 = mockRes();
+  await handlerGroqFailGeminiOk(makeReq({ facts: facts5, level: "regular", language: "en" }), res1);
+  assert.equal(res1.out.statusCode, 200);
+  assert.equal(res1.out.body.source, "gemini");
+
+  // Both providers time out / error -> template
+  const handlerBothFail = createExplainHandler({
+    getEnv: () => ({
+      GROQ_API_KEY: "g-key",
+      GROQ_MODEL: "g-model",
+      GEMINI_API_KEY: "gem-key",
+      GEMINI_MODEL: "gem-model",
+    }),
+    fetchImpl: async () => {
+      throw new Error("AbortError");
+    },
+  });
+  const res2 = mockRes();
+  await handlerBothFail(makeReq({ facts: facts5, level: "regular", language: "en" }), res2);
+  assert.equal(res2.out.statusCode, 200);
+  assert.equal(res2.out.body.source, "template");
+});
+
+test("Groq fake-number reply is rejected by validator and replaced by template", async () => {
+  const handler = createExplainHandler({
+    getEnv: () => ({
+      GROQ_API_KEY: "g-key",
+      GROQ_MODEL: "g-model",
+    }),
+    fetchImpl: async () => ({
+      ok: true,
+      status: 200,
+      json: async () => ({
+        choices: [
+          {
+            message: {
+              content: `${facts5.captain} likely chose ${facts5.bowler} with a 99% chance of a wicket.`,
+            },
+          },
+        ],
+      }),
+    }),
+  });
+  const res = mockRes();
+  await handler(makeReq({ facts: facts5, level: "regular", language: "en" }), res);
+  assert.equal(res.out.statusCode, 200);
+  assert.equal(res.out.body.source, "template");
+  assert.equal(res.out.body.validationRejected, true);
+});
+
+test("cache avoids duplicate provider calls for same decisionId + level + language", async () => {
+  let fetchCount = 0;
+  const handler = createExplainHandler({
+    getEnv: () => ({
+      GROQ_API_KEY: "g-key",
+      GROQ_MODEL: "g-model",
+    }),
+    fetchImpl: async () => {
+      fetchCount += 1;
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          choices: [
+            {
+              message: {
+                content: `${facts5.captain} probably brought on ${facts5.bowler} in over ${facts5.over}.`,
+              },
+            },
+          ],
+        }),
+      };
+    },
+  });
+  const r1 = mockRes();
+  await handler(makeReq({ facts: facts5, level: "nerd", language: "en" }), r1);
+  const r2 = mockRes();
+  await handler(makeReq({ facts: facts5, level: "nerd", language: "en" }), r2);
+  assert.equal(fetchCount, 1);
+  assert.equal(r2.out.body.cached, true);
+  assert.equal(r2.out.body.source, "groq");
+});
+
+test("oversized payload returns 413", async () => {
+  const handler = createExplainHandler({ getEnv: () => ({}) });
+  const res = mockRes();
+  const huge = "x".repeat(20 * 1024);
+  await handler(makeReq({ facts: facts5, pad: huge }), res);
+  assert.equal(res.out.statusCode, 413);
+});

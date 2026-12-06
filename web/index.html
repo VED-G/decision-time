@@ -1,0 +1,197 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="light">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Why Did He Do That? — Cricket Captaincy Explainer</title>
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <header class="sim-banner" role="banner">
+    <div class="sim-banner-inner">
+      <span class="sim-dot" aria-hidden="true"></span>
+      <span><strong>Simulated match</strong> — fictional teams &amp; players, no live feed. Reasons are statistical inferences, not captain intentions.</span>
+    </div>
+  </header>
+
+  <main class="app-shell">
+    <div class="top-bar">
+      <div>
+        <h1 class="app-title">Why Did He Do That?</h1>
+        <p class="app-subtitle">Plain-language explainer for T20 bowling changes</p>
+      </div>
+      <div class="top-actions">
+        <button id="themeToggle" type="button" class="btn btn-ghost" aria-label="Toggle light or dark theme">
+          Dark mode
+        </button>
+      </div>
+    </div>
+
+    <!-- Match Strip -->
+    <section class="card match-strip" aria-label="Match scoreboard">
+      <div class="match-strip-header">
+        <span id="matchTeams" class="match-teams">Coastal Strikers vs Deccan Hawks</span>
+        <span id="phaseBadge" class="badge badge-phase">Powerplay</span>
+      </div>
+
+      <div class="score-row">
+        <div class="score-main">
+          <span id="scoreDisplay" class="score-num">0/0</span>
+          <span id="oversDisplay" class="overs-num">(0.0 ov)</span>
+        </div>
+        <div id="chaseDisplay" class="chase-info">Target 176 • Need 176 off 120</div>
+      </div>
+
+      <div class="players-strip">
+        <div class="player-pill">
+          <span class="pill-label">Striker</span>
+          <span id="strikerDisplay" class="pill-val">—</span>
+        </div>
+        <div class="player-pill">
+          <span class="pill-label">Non-striker</span>
+          <span id="nonStrikerDisplay" class="pill-val">—</span>
+        </div>
+        <div class="player-pill">
+          <span class="pill-label">Bowler</span>
+          <span id="bowlerDisplay" class="pill-val">—</span>
+        </div>
+      </div>
+
+      <div class="ball-feed-row">
+        <span class="pill-label">Last ball:</span>
+        <span id="lastBallText" class="last-ball-text">Press Next ball or Next decision to start the chase.</span>
+      </div>
+    </section>
+
+    <!-- Playback & Fan Preferences -->
+    <section class="card controls-card" aria-label="Playback and explanation settings">
+      <div class="playback-row">
+        <button id="nextBallBtn" type="button" class="btn btn-primary">Next ball</button>
+        <button id="nextDecisionBtn" type="button" class="btn btn-secondary">Next decision</button>
+        <button id="playBtn" type="button" class="btn btn-secondary">Play</button>
+        <button id="resetBtn" type="button" class="btn btn-ghost">Reset</button>
+      </div>
+
+      <div class="prefs-grid">
+        <div class="pref-block">
+          <label for="levelSlider" class="pref-label">
+            Fan level: <strong id="levelLabel">Regular</strong>
+          </label>
+          <input
+            id="levelSlider"
+            type="range"
+            min="0"
+            max="2"
+            step="1"
+            value="1"
+            aria-label="Fan knowledge level: Newbie, Regular, or Nerd"
+          />
+          <div class="slider-ticks" aria-hidden="true">
+            <span>Newbie</span>
+            <span>Regular</span>
+            <span>Nerd</span>
+          </div>
+        </div>
+
+        <div class="pref-toggles">
+          <div class="segmented" role="group" aria-label="Language selection">
+            <button id="langEnBtn" type="button" class="seg-btn active" data-lang="en">English</button>
+            <button id="langHiBtn" type="button" class="seg-btn" data-lang="hinglish">Hinglish</button>
+          </div>
+
+          <label class="toggle-chip" for="templatesOnlyToggle">
+            <input id="templatesOnlyToggle" type="checkbox" />
+            <span>Templates only</span>
+          </label>
+        </div>
+      </div>
+    </section>
+
+    <!-- Decision Card -->
+    <section id="decisionCard" class="card decision-card" aria-live="polite" aria-label="Captain decision explanation">
+      <div class="card-top-badges">
+        <span id="decisionTypeBadge" class="badge badge-inference">Inference</span>
+        <span id="sourceBadge" class="badge badge-source">Source: template</span>
+        <span id="weightsBadge" class="badge badge-weights">Weights: demo assumptions</span>
+      </div>
+
+      <h2 id="decisionHeadline" class="decision-headline">Waiting for the first bowling decision…</h2>
+      <p id="explanationText" class="explanation-text">
+        Tap <strong>Next ball</strong> or <strong>Next decision</strong> to inspect why the fielding captain likely made each bowling change.
+      </p>
+
+      <div id="whySection" class="why-section hidden">
+        <div class="why-header">
+          <span class="why-title">Why? (likely)</span>
+          <span id="topReasonLabel" class="why-top-label">—</span>
+        </div>
+        <div class="confidence-track" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="confidenceBarTrack">
+          <div id="confidenceBarFill" class="confidence-fill" style="width: 0%"></div>
+        </div>
+        <div class="why-submeta">
+          <span id="topReasonPct">0% reason share</span>
+          <span id="choiceProbNote"></span>
+        </div>
+
+        <div class="alternatives-block">
+          <div class="alt-heading">Other possible reasons</div>
+          <ul id="alternativesList" class="alt-list"></ul>
+        </div>
+      </div>
+
+      <div class="adversarial-row">
+        <button id="breakItBtn" type="button" class="btn btn-warn" disabled>
+          Try to break it
+        </button>
+        <span class="adv-hint">Injects a fake number into a mock LLM reply to test the validator.</span>
+      </div>
+
+      <div id="breakItResult" class="break-result hidden" role="status"></div>
+    </section>
+
+    <!-- Post-Over Did It Work Card (Tier 3 fills ranges; Tier 1/2 shows summary) -->
+    <section id="overOutcomeCard" class="card outcome-card hidden" aria-live="polite" aria-label="Over outcome check">
+      <div class="card-top-badges">
+        <span class="badge badge-outcome">Did it work?</span>
+        <span id="simSampleNote" class="badge badge-muted">One over is a small sample</span>
+      </div>
+      <h3 id="outcomeHeadline" class="outcome-headline">Over summary</h3>
+      <p id="outcomeBody" class="outcome-body"></p>
+      <div id="outcomeRanges" class="outcome-ranges hidden"></div>
+    </section>
+
+    <!-- How It Works Panel -->
+    <details class="card how-panel" open>
+      <summary class="how-summary">How it works &amp; live system telemetry</summary>
+      <div class="how-grid">
+        <div class="how-item">
+          <span class="how-k">Active weights</span>
+          <span id="howWeightsSource" class="how-v">demo assumptions</span>
+        </div>
+        <div class="how-item">
+          <span class="how-k">Explanation source</span>
+          <span id="howExplainSource" class="how-v">template</span>
+        </div>
+        <div class="how-item">
+          <span class="how-k">Tests passed</span>
+          <span id="howTestsPassed" class="how-v">loading…</span>
+        </div>
+        <div class="how-item">
+          <span class="how-k">Hold-out metrics</span>
+          <span id="howHoldoutMetrics" class="how-v">Not fitted yet (Tier 1)</span>
+        </div>
+      </div>
+
+      <div id="calibrationBox" class="calibration-box hidden"></div>
+
+      <div class="how-notes">
+        <p><strong>Code decides, LLM only phrases:</strong> Model weights and match state calculate every reason probability and statistic in JavaScript. Any LLM output is checked against an allow-list validator and replaced with a template on any mismatch, missing hedge, or future leak.</p>
+        <p><strong>Scope &amp; limits:</strong> Only bowling changes are modelled (and they predict what correlates with captains' choices, never their intentions). Field shuffles are hand-scripted and tagged <em>demo-scripted</em> because the dataset has no fielder positions.</p>
+        <p><strong>Data credits &amp; licence:</strong> Match and player metadata from <code>ritesh-ojha/IPL-DATASET</code> (MIT License, Copyright &copy; 2022 Ritesh Ojha). Upstream origin of the dataset is not stated in its README and remains unconfirmed.</p>
+      </div>
+    </details>
+  </main>
+
+  <script type="module" src="./app.js"></script>
+</body>
+</html>

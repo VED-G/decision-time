@@ -1,0 +1,89 @@
+/**
+ * Zero-dependency local HTTP dev server for /web static assets and /api/explain.
+ * Loads .env if present (never prints or exposes env values).
+ */
+
+import http from "node:http";
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import explainHandler from "./api/explain.js";
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const WEB_DIR = path.join(__dirname, "web");
+const ENV_PATH = path.join(__dirname, ".env");
+
+if (fs.existsSync(ENV_PATH)) {
+  const lines = fs.readFileSync(ENV_PATH, "utf8").split(/\r?\n/);
+  for (const line of lines) {
+    const trimmed = line.trim();
+    if (!trimmed || trimmed.startsWith("#")) continue;
+    const eqIdx = trimmed.indexOf("=");
+    if (eqIdx <= 0) continue;
+    const key = trimmed.slice(0, eqIdx).trim();
+    const val = trimmed.slice(eqIdx + 1).trim();
+    if (!(key in process.env)) {
+      process.env[key] = val;
+    }
+  }
+}
+
+const MIME = {
+  ".html": "text/html; charset=utf-8",
+  ".css": "text/css; charset=utf-8",
+  ".js": "application/javascript; charset=utf-8",
+  ".json": "application/json; charset=utf-8",
+  ".svg": "image/svg+xml",
+  ".png": "image/png",
+};
+
+function wrapRes(nodeRes) {
+  return {
+    status(code) {
+      nodeRes.statusCode = code;
+      return this;
+    },
+    json(obj) {
+      nodeRes.setHeader("Content-Type", "application/json; charset=utf-8");
+      nodeRes.end(JSON.stringify(obj));
+    },
+  };
+}
+
+const server = http.createServer(async (req, res) => {
+  const urlPath = (req.url || "/").split("?")[0];
+
+  if (urlPath === "/api/explain") {
+    const chunks = [];
+    req.on("data", (c) => chunks.push(c));
+    req.on("end", async () => {
+      req.body = Buffer.concat(chunks).toString("utf8");
+      await explainHandler(req, wrapRes(res));
+    });
+    return;
+  }
+
+  // Serve root metrics.json if requested directly, or map static files under /web
+  let relPath = urlPath === "/" ? "/index.html" : urlPath;
+  let targetFile = path.normalize(path.join(WEB_DIR, relPath));
+  if (!targetFile.startsWith(WEB_DIR)) {
+    res.statusCode = 403;
+    res.end("Forbidden");
+    return;
+  }
+
+  if (!fs.existsSync(targetFile) || fs.statSync(targetFile).isDirectory()) {
+    res.statusCode = 404;
+    res.end("Not found");
+    return;
+  }
+
+  const ext = path.extname(targetFile);
+  res.setHeader("Content-Type", MIME[ext] || "application/octet-stream");
+  fs.createReadStream(targetFile).pipe(res);
+});
+
+const PORT = Number(process.env.PORT || 3000);
+server.listen(PORT, "127.0.0.1", () => {
+  console.log(`Server listening on http://127.0.0.1:${PORT}`);
+});
