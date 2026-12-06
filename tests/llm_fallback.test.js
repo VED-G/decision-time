@@ -134,7 +134,10 @@ test("Groq failure falls back to Gemini, and Groq+Gemini failures fall back to t
                 parts: [
                   {
                     text: JSON.stringify({
-                      text: `${facts5.captain} likely brought on ${facts5.bowler} in over ${facts5.over} after ${facts5.prevOverRuns} runs in over ${facts5.prevOver}.`,
+                      text:
+                        facts5.alternatives?.length > 0
+                          ? `${facts5.captain} likely brought on ${facts5.bowler} in over ${facts5.over} after ${facts5.prevOverRuns} runs in over ${facts5.prevOver}. The 4-over bowler limit likely matters too.`
+                          : `${facts5.captain} likely brought on ${facts5.bowler} in over ${facts5.over} after ${facts5.prevOverRuns} runs in over ${facts5.prevOver}.`,
                       reasons_used: [facts5.topReasonId],
                     }),
                   },
@@ -236,7 +239,10 @@ test("cache avoids duplicate provider calls for same decisionId + level + langua
             {
               message: {
                 content: JSON.stringify({
-                  text: `${facts5.captain} probably brought on ${facts5.bowler} in over ${facts5.over}.`,
+                  text:
+                    facts5.alternatives?.length > 0
+                      ? `${facts5.captain} probably brought on ${facts5.bowler} in over ${facts5.over}. The 4-over bowler quota likely matters (${facts5.topReasonPct}%).`
+                      : `${facts5.captain} probably brought on ${facts5.bowler} in over ${facts5.over}.`,
                   reasons_used: [facts5.topReasonId],
                 }),
               },
@@ -279,8 +285,10 @@ test("dailyRequestCap falls back to template once cap is reached", async () => {
   const handler = createExplainHandler({
     dailyRequestCap: 2,
     getEnv: () => ({ GROQ_API_KEY: "g-key", GROQ_MODEL: "g-model" }),
-    fetchImpl: async () => {
+    fetchImpl: async (_url, opts) => {
       providerCalls += 1;
+      const body = JSON.parse(opts.body);
+      const isMulti = (body.messages?.[1]?.content || "").includes("sentence count required: 2");
       return {
         ok: true,
         status: 200,
@@ -289,7 +297,9 @@ test("dailyRequestCap falls back to template once cap is reached", async () => {
             {
               message: {
                 content: JSON.stringify({
-                  text: `${facts5.captain} probably brought ${facts5.bowler} after ${facts5.prevOverRuns} runs in over ${facts5.prevOver}.`,
+                  text: isMulti
+                    ? `${facts5.captain} probably brought ${facts5.bowler} after ${facts5.prevOverRuns} runs in over ${facts5.prevOver}. The 4-over bowler limit likely matters too.`
+                    : `${facts5.captain} probably brought ${facts5.bowler} after ${facts5.prevOverRuns} runs in over ${facts5.prevOver}.`,
                   reasons_used: [facts5.topReasonId],
                 }),
               },
@@ -375,5 +385,38 @@ test("LLM output with English gendered pronouns is rejected and falls back to ge
     assert.equal(res.out.body.source, "template");
     assert.equal(res.out.body.validationRejected, true);
     assert.match(seenSystemPrompt, /Never use gendered pronouns\. Refer to people by name or role\./);
+    assert.match(seenSystemPrompt, /Rewrite only\. Do not add new sentences, advice or opinions\./);
+  }
+});
+
+test("paraphrase filler sentences and extra advice fall back cleanly to template", async () => {
+  const fillers = [
+    `${facts5.captain} ne ${facts5.bowler} ko shayad bulaya. Bas thoda dhyan se khelna hoga.`,
+    `${facts5.captain} ne ${facts5.bowler} ko shayad bulaya. Lagta hai yeh unka main focus hai.`,
+    `${facts5.captain} likely brought ${facts5.bowler} in over ${facts5.over}. They should play carefully.`,
+  ];
+
+  for (const bad of fillers) {
+    const handler = createExplainHandler({
+      getEnv: () => ({ GROQ_API_KEY: "g-key", GROQ_MODEL: "g-model" }),
+      fetchImpl: async () => ({
+        ok: true,
+        status: 200,
+        json: async () => ({
+          choices: [
+            {
+              message: {
+                content: JSON.stringify({ text: bad, reasons_used: [facts5.topReasonId] }),
+              },
+            },
+          ],
+        }),
+      }),
+    });
+    const res = mockRes();
+    await handler(makeReq({ facts: facts5, level: "regular", language: "hinglish" }), res);
+    assert.equal(res.out.statusCode, 200);
+    assert.equal(res.out.body.source, "template");
+    assert.equal(res.out.body.validationRejected, true);
   }
 });

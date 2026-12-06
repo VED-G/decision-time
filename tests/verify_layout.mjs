@@ -12,7 +12,21 @@ fs.mkdirSync(SHOT_DIR, { recursive: true });
 
 const matchJson = JSON.parse(fs.readFileSync(path.join(ROOT, "web/data/demo_match.json"), "utf8"));
 const metricsJson = JSON.parse(fs.readFileSync(path.join(ROOT, "metrics.json"), "utf8"));
+const pregenJson = JSON.parse(fs.readFileSync(path.join(ROOT, "web/data/pregenerated.json"), "utf8"));
 const timeline = buildMatchTimeline(matchJson);
+const firstMissingSlot = (() => {
+  for (let idx = 0; idx < timeline.keyMoments.length; idx++) {
+    const km = timeline.keyMoments[idx];
+    for (const lvl of ["regular", "nerd", "newbie"]) {
+      for (const lang of ["hinglish", "en"]) {
+        if (!pregenJson.entries?.[`${km.id}::${lvl}::${lang}`]) {
+          return { keyMomentNum: idx + 1, level: lvl, language: lang };
+        }
+      }
+    }
+  }
+  return null;
+})();
 const firstKeyPre = timeline.keyMoments[0].preOverSnapshot;
 const expectedScore = `${firstKeyPre.scoreRuns}/${firstKeyPre.wicketsDown}`;
 const expectedOvers = `(${firstKeyPre.oversDisplay})`;
@@ -328,14 +342,18 @@ async function run() {
       document.getElementById("sourceBadge")?.textContent?.includes("pre-generated (Groq)")
     );
 
-    // Move to Decision 2 + Hinglish + Nerd (missing in pregenerated.json -> /api/explain aborted -> template fallback)
-    await fallbackPage.click("#nextDecisionBtn");
-    await fallbackPage.waitForFunction(() =>
-      document.getElementById("decisionCounterBadge")?.textContent?.includes("Decision 2 of")
-    );
+    // Move to the first key moment + level + language absent from pregenerated.json so /api/explain aborts -> template fallback
+    assert.ok(firstMissingSlot, "Expected at least one non-pregenerated slot to test live/offline fallback");
+    for (let step = 1; step < firstMissingSlot.keyMomentNum; step++) {
+      await fallbackPage.click("#nextDecisionBtn");
+      await fallbackPage.waitForFunction(
+        (n) => document.getElementById("decisionCounterBadge")?.textContent?.includes(`Decision ${n} of`),
+        step + 1
+      );
+    }
     await fallbackPage.click("#settingsBtn");
-    await fallbackPage.click("#langHiBtn");
-    await fallbackPage.click(".level-btn[data-level='nerd']");
+    await fallbackPage.click(firstMissingSlot.language === "hinglish" ? "#langHiBtn" : "#langEnBtn");
+    await fallbackPage.click(`.level-btn[data-level='${firstMissingSlot.level}']`);
     await fallbackPage.click("#closeSheetBtn");
     await fallbackPage.waitForFunction(() =>
       document.getElementById("sourceBadge")?.textContent === "Source: template"

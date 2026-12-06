@@ -223,3 +223,75 @@ test("EVERY rendered template across all reasons, levels, languages, and shuffle
     }
   }
 });
+
+test("validator rejects advice and filler opinion sentences across all levels", () => {
+  const fillers = [
+    `${facts16.captain} ne ${facts16.bowler} ko shayad bulaya hai. Bas thoda dhyan se khelna hoga.`,
+    `Over ${facts16.over} mein ${facts16.bowler} shayad aaye hain. Lagta hai yeh unka main focus hai.`,
+    `${facts16.captain} likely brought ${facts16.bowler} in over ${facts16.over}. They should play carefully.`,
+    `${facts16.captain} likely brought ${facts16.bowler} in over ${facts16.over}. The batter needs to be watched.`,
+  ];
+
+  for (const level of ["newbie", "regular", "nerd"]) {
+    for (const sample of fillers) {
+      const v = validateExplanation(sample, facts16, { level });
+      assert.equal(v.ok, false, `Filler/advice was NOT rejected at ${level}: ${sample}`);
+      assert.match(v.reason, /^filler_or_advice:/);
+    }
+  }
+});
+
+test("paraphrase mode requires matching sentence count and baseline content tokens per sentence", () => {
+  const baseline = renderTemplate(facts16, "regular", "en");
+  const okParaphrase =
+    facts16.alternatives?.length > 0
+      ? `${facts16.captain} likely goes with ${facts16.bowler} (${facts16.bowlerStyleLabel}) in the last 5 overs at over ${facts16.over}. The ${facts16.alternatives[0].label} probably plays a role too.`
+      : `${facts16.captain} likely goes with ${facts16.bowler} (${facts16.bowlerStyleLabel}) in the last 5 overs at over ${facts16.over}.`;
+  assert.equal(
+    validateExplanation(okParaphrase, facts16, {
+      level: "regular",
+      language: "en",
+      llmMode: "paraphrase",
+      baselineText: baseline,
+    }).ok,
+    true
+  );
+
+  // Extra sentence rejected
+  const extraSentence = `${baseline} Extra filler sentence about ${facts16.bowler}.`;
+  const vCount = validateExplanation(extraSentence, facts16, {
+    level: "regular",
+    language: "en",
+    llmMode: "paraphrase",
+    baselineText: baseline,
+  });
+  assert.equal(vCount.ok, false);
+  assert.match(vCount.reason, /^paraphrase_sentence_count:/);
+
+  // Same sentence count (1 sentence) but zero content tokens from baseline or facts
+  const zeroTokenFiller = `Things probably stayed totally quiet today.`;
+  const vTok = validateExplanation(zeroTokenFiller, facts16, {
+    level: "regular",
+    language: "en",
+    llmMode: "paraphrase",
+    baselineText: baseline,
+  });
+  assert.equal(vTok.ok, false);
+  assert.equal(vTok.reason, "paraphrase_filler_sentence");
+});
+
+test("Hinglish Nerd templates follow Regular+stats structure with no English hedges or banned analytical words", () => {
+  const d5 = timeline.keyMoments[0];
+  const f5 = buildFacts(d5, scoreReasons(d5, fallbackWeights, fallbackWeights, { level: "nerd", language: "hinglish" }), timeline.matchMeta);
+  const regularHi = renderTemplate(f5, "regular", "hinglish");
+  const nerdHi = renderTemplate(f5, "nerd", "hinglish");
+  assert.doesNotMatch(regularHi, /\b(likely|probably|drive|inference|probability|factor share)\b/i);
+  assert.doesNotMatch(nerdHi, /\b(likely|probably|drive|inference|probability|factor share)\b/i);
+  assert.match(nerdHi, /Sabse bada factor:/);
+  assert.equal(validateExplanation(nerdHi, f5, { level: "nerd", language: "hinglish" }).ok, true);
+
+  const mixedHedge = `${facts16.captain} probably ne ${facts16.bowler} ko shayad over ${facts16.over} mein bulaya.`;
+  const vMix = validateExplanation(mixedHedge, facts16, { level: "regular", language: "hinglish" });
+  assert.equal(vMix.ok, false);
+  assert.match(vMix.reason, /^hinglish_english_mix:/);
+});

@@ -8,6 +8,7 @@ import { buildMatchTimeline } from "../web/engine/match_state.js";
 import { scoreReasons } from "../web/engine/reasons.js";
 import { buildFacts } from "../web/engine/facts.js";
 import { validateExplanation, GENDERED_PRONOUN_REGEX } from "../web/engine/validator.js";
+import { renderFieldShuffleText } from "../web/engine/templates.js";
 import {
   VIEW_MODES,
   buildLandingPreview,
@@ -128,4 +129,28 @@ test("honest metric wording triggers when relative improvement is under 1%", () 
     summary.headline,
     "Phase explains almost all of this choice. Other factors added little on held-out data."
   );
+});
+
+test("no bowler in demo_match.json exceeds the 4-over T20 limit", () => {
+  const seenOversByBowler = new Map();
+  for (const ev of match.events || []) {
+    if (!seenOversByBowler.has(ev.bowler)) seenOversByBowler.set(ev.bowler, new Set());
+    seenOversByBowler.get(ev.bowler).add(ev.over);
+  }
+  assert.ok(seenOversByBowler.size >= 5);
+  for (const [bowler, oversSet] of seenOversByBowler.entries()) {
+    assert.ok(oversSet.size <= 4, `${bowler} bowled ${oversSet.size} overs (>4 limit)`);
+  }
+});
+
+test("every scripted field-shuffle text is hedged in both English and Hinglish", () => {
+  const shuffles = timeline.decisions.filter((d) => d.decisionType === "field_shuffle");
+  assert.equal(shuffles.length, 3);
+  for (const sh of shuffles) {
+    assert.equal(sh.source, "demo-scripted");
+    const enText = renderFieldShuffleText(sh, "en");
+    const hiText = renderFieldShuffleText(sh, "hinglish");
+    assert.match(enText, /\b(likely|probably)\b/i, `Missing English hedge in shuffle ${sh.id}: ${enText}`);
+    assert.match(hiText, /\b(shayad|lagta hai|ho sakta)\b/i, `Missing Hinglish hedge in shuffle ${sh.id}: ${hiText}`);
+  }
 });

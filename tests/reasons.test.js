@@ -7,8 +7,8 @@ import { fileURLToPath } from "node:url";
 import { buildMatchTimeline } from "../web/engine/match_state.js";
 import { isValidWeights, scoreReasons } from "../web/engine/reasons.js";
 import { buildFacts } from "../web/engine/facts.js";
-import { renderTemplate } from "../web/engine/templates.js";
 import { validateExplanation } from "../web/engine/validator.js";
+import { renderTemplate } from "../web/engine/templates.js";
 import { getReasonLabel } from "../web/engine/config.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -251,7 +251,7 @@ test("ALL 8 reasons (incl. pitch + both set_batter triggers) + typicalChoiceOnly
             assert.doesNotMatch(text, /\bsettled\b/i, `scoring_fast template used 'settled': ${text}`);
             assert.doesNotMatch(text, /\bpar set\b/i, `scoring_fast template used 'par set': ${text}`);
           }
-          const verdict = validateExplanation(text, f, { level });
+          const verdict = validateExplanation(text, f, { level, language: lang });
           assert.equal(
             verdict.ok,
             true,
@@ -267,7 +267,7 @@ test("ALL 8 reasons (incl. pitch + both set_batter triggers) + typicalChoiceOnly
   for (const level of ["newbie", "regular", "nerd"]) {
     for (const lang of ["en", "hinglish"]) {
       const text = renderTemplate(typFacts, level, lang);
-      const verdict = validateExplanation(text, typFacts, { level });
+      const verdict = validateExplanation(text, typFacts, { level, language: lang });
       assert.equal(verdict.ok, true, `typicalChoiceOnly failed ${level}/${lang}: ${verdict.reason}`);
     }
   }
@@ -287,7 +287,13 @@ test("all entries in web/data/pregenerated.json pass strict validation", () => {
     const v = validateExplanation(
       { text: entry.text, reasons_used: entry.reasonsUsed },
       facts,
-      { level, requireReasonsUsed: true }
+      {
+        level,
+        language,
+        llmMode: "paraphrase",
+        baselineText: renderTemplate(facts, level, language),
+        requireReasonsUsed: true,
+      }
     );
     assert.equal(v.ok, true, `Pregenerated entry ${key} failed validator: ${v.reason}`);
   }
