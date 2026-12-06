@@ -207,7 +207,22 @@ export function createExplainHandler(deps = {}) {
       return;
     }
 
-    const rawBody = typeof req.body === "string" ? req.body : JSON.stringify(req.body || {});
+    let incomingBody;
+    try {
+      incomingBody = req.body;
+    } catch {
+      res.status(400).json({ error: "Invalid JSON body" });
+      return;
+    }
+
+    if (Buffer.isBuffer(incomingBody)) {
+      incomingBody = incomingBody.toString("utf8");
+    }
+
+    const rawBody =
+      typeof incomingBody === "string"
+        ? incomingBody
+        : JSON.stringify(incomingBody === undefined || incomingBody === null ? {} : incomingBody);
     if (Buffer.byteLength(rawBody, "utf8") > MAX_BODY_BYTES) {
       res.status(413).json({ error: "Payload too large" });
       return;
@@ -215,7 +230,7 @@ export function createExplainHandler(deps = {}) {
 
     let payload;
     try {
-      payload = typeof req.body === "string" ? JSON.parse(req.body) : req.body;
+      payload = typeof incomingBody === "string" ? JSON.parse(incomingBody) : incomingBody;
     } catch {
       res.status(400).json({ error: "Invalid JSON body" });
       return;

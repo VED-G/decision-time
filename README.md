@@ -2,6 +2,8 @@
 
 A mobile-first T20 live-match explainer for casual cricket fans. During a simulated T20 chase, the app explains why the fielding captain likely chose **pace vs. spin** for each mid-innings bowling change at the fan's chosen depth (**Newbie** / **Regular** / **Nerd**) and language (**English** / **Hinglish**), and evaluates each completed over against a seeded Monte Carlo counterfactual with honest uncertainty.
 
+**Live demo:** `<LIVE_URL>`
+
 **Core principle:** *Code decides, the LLM only phrases.* Every probability, factor share, number, player name, and outcome range is computed deterministically in JavaScript. Pre-generated validated explanations ([`web/data/pregenerated.json`](web/data/pregenerated.json)) are served first (`pre-generated (Groq)`), live `/api/explain` paraphrase calls (`live (Groq)` / `live (Gemini)`) run only for missing entries, and deterministic templates (`template`) act as the final fallback.
 
 ---
@@ -29,6 +31,7 @@ A mobile-first T20 live-match explainer for casual cricket fans. During a simula
   - `maxOutputTokens: 200` tokens per LLM response
   - `maxInputBytes: 16,384` bytes (`16 KB`) max request payload
   - `timeoutMs: 4,500` ms per provider request
+  - **Serverless note:** On Vercel, the in-code IP rate limit and daily cap are **per-instance best-effort** (serverless instances do not share memory across warm/cold containers). Real spend and billing limits must be configured directly in your **Groq** and **Gemini** dashboards.
 
 ---
 
@@ -41,7 +44,7 @@ A mobile-first T20 live-match explainer for casual cricket fans. During a simula
 ### Start the App
 ```bash
 # Optional: copy .env.example to .env and add GROQ_API_KEY / GEMINI_API_KEY
-# Without keys, pre-generated explanations (49 entries) and templates work offline.
+# Without keys, pre-generated explanations (29 entries) and templates work offline.
 npm test
 npm run dev
 ```
@@ -56,7 +59,11 @@ python -m pytest pipeline/tests -v
 ```
 
 ### Deploy (Vercel)
-[`vercel.json`](vercel.json) sets `"outputDirectory": "web"` (serving `/web` statically) and Vercel automatically mounts `api/explain.js` at `/api/explain`. Configure environment variables in Vercel Project Settings: `GROQ_API_KEY`, `GEMINI_API_KEY`, `GROQ_MODEL`, `GEMINI_MODEL`, and `LLM_MODE` (never commit `.env`).
+[`vercel.json`](vercel.json) sets `"buildCommand": null`, `"outputDirectory": "web"` (serving `/web` statically with `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, and `X-Frame-Options: DENY`), and Vercel automatically bundles [`api/explain.js`](api/explain.js) at `/api/explain` on Node `>=20`.
+1. Import the repository into Vercel (keep the default root directory).
+2. Add environment variables in Vercel Project Settings -> Environment Variables (never commit `.env`): `GROQ_API_KEY`, `GEMINI_API_KEY`, `GROQ_MODEL`, `GEMINI_MODEL`, and `LLM_MODE` (`paraphrase`).
+3. Set hard monthly/daily spend caps in the Groq and Gemini consoles (since in-code serverless limits are per-instance only).
+4. Deploy and paste the assigned URL into the `Live demo` line above.
 
 ---
 
