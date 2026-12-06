@@ -12,11 +12,11 @@
     "recentFormMatches": 5
   },
   "modelB": {
-    "description": "Hand-set Tier 1 rule weights predicting log-odds of spin vs pace (+ favors spin, - favors pace).",
-    "intercept": -0.35,
+    "description": "Hand-set Tier 1 rule weights predicting log-odds of spin vs pace (+ favors spin, - favors pace; powerplay is reference category).",
+    "intercept": -1.7,
     "features": {
-      "phase_middle": 1.35,
-      "phase_death": -1.45,
+      "phase_middle": 2.35,
+      "phase_death": 0.45,
       "wickets_down": 0.08,
       "req_rate_excess": -0.06,
       "striker_lhb": 0.45,
