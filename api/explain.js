@@ -1,4 +1,4 @@
-import { validateExplanation, LEVEL_CAPS } from "../web/engine/validator.js";
+import { validateExplanation, LEVEL_CAPS, splitSentences } from "../web/engine/validator.js";
 import { renderTemplate } from "../web/engine/templates.js";
 import { API_LIMITS, getReasonLabel } from "../web/engine/config.js";
 
@@ -28,21 +28,23 @@ function buildPrompts(facts, level, language, llmMode, baselineTemplate) {
 
   const langGuide =
     language === "hinglish"
-      ? "Write in simple everyday Roman-script Hinglish (not formal Hindi). Include a hedge like 'shayad' or 'lagta hai'."
+      ? "Write in natural spoken Roman-script Hinglish (not formal Hindi). Hedge with 'shayad', 'lagta hai', or 'ho sakta hai' ONLY — NEVER use English hedge words like 'likely' or 'probably', and NEVER use words like 'drive', 'inference', 'probability', or 'factor share'."
       : "Write in clear English. Include a hedge like 'likely' or 'probably'.";
 
   if (llmMode !== "freeform") {
     const systemPrompt = [
-      `You are in SAFE PARAPHRASE MODE. Rewrite the given already-validated cricket explanation in a warmer, friendlier tone without changing its meaning or adding any new cause, number, or player name.`,
+      `You are in SAFE PARAPHRASE MODE. Rewrite only. Do not add new sentences, advice or opinions.`,
+      `Keep the exact same sentence count as the baseline text and never add any new cause, number, or player name.`,
       `Return ONLY valid JSON: {"text": "...", "reasons_used": ["<reason_id>"]}.`,
       `ALLOWED reasons_used IDs: [${allowedListText}].`,
-      `FORBIDDEN: adding any new cause (like "manage pressure", "rattle the batters", "tie the batter down", "break the partnership"), new numbers, or new names.`,
+      `FORBIDDEN: adding any new cause (like "manage pressure", "rattle the batters", "tie the batter down", "break the partnership"), advice, or filler commentary.`,
       `Never use gendered pronouns. Refer to people by name or role.`,
       levelGuide,
       langGuide,
     ].join(" ");
 
-    const userPrompt = `Baseline text to rewrite gently:\n"${baselineTemplate}"\n\nAllowed reason IDs: ${JSON.stringify(allowedIds)}\nAllowed names: ${JSON.stringify(facts.allowedNames)}\nAllowed numbers: ${JSON.stringify(facts.allowedNumbers)}\n\nReturn JSON {"text": "...", "reasons_used": [...]} keeping the exact same facts and causes.`;
+    const baseCount = splitSentences(baselineTemplate).length;
+    const userPrompt = `Baseline text (exact sentence count required: ${baseCount}):\n"${baselineTemplate}"\n\nAllowed reason IDs: ${JSON.stringify(allowedIds)}\nAllowed names: ${JSON.stringify(facts.allowedNames)}\nAllowed numbers: ${JSON.stringify(facts.allowedNumbers)}\n\nRewrite ONLY those ${baseCount} sentence(s). Return JSON {"text": "...", "reasons_used": [...]} keeping the exact same sentence count, facts, and causes.`;
     return { systemPrompt, userPrompt };
   }
 
@@ -340,6 +342,9 @@ export function createExplainHandler(deps = {}) {
         const candidateRaw = await provider.fn();
         const verdict = validateExplanation(candidateRaw, facts, {
           level: lvl,
+          language: lang,
+          llmMode,
+          baselineText: templateText,
           requireReasonsUsed: true,
         });
         if (verdict.ok) {

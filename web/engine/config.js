@@ -35,47 +35,47 @@ export const REASON_LABELS = {
   phase: {
     newbie: { en: "stage of the innings", hinglish: "innings ka daur" },
     regular: { en: "stage of the innings", hinglish: "innings ka daur" },
-    nerd: { en: "innings phase", hinglish: "innings phase" },
+    nerd: { en: "innings phase", hinglish: "innings ka daur" },
   },
   matchup: {
     newbie: { en: "left/right batter angle", hinglish: "left/right batter ka farq" },
     regular: { en: "left/right batter angle", hinglish: "left/right batter ka farq" },
-    nerd: { en: "batter-hand matchup", hinglish: "batter-hand matchup" },
+    nerd: { en: "batter-hand matchup", hinglish: "left/right batter ka farq" },
   },
   quota: {
     newbie: { en: "4-over bowler limit", hinglish: "4-over ki limit" },
     regular: { en: "4-over bowler limit", hinglish: "4-over ki limit" },
-    nerd: { en: "bowler 4-over quota", hinglish: "bowler 4-over quota" },
+    nerd: { en: "bowler 4-over quota", hinglish: "4-over ki limit" },
   },
   recent_boundaries: {
     newbie: { en: "boundaries in the last over", hinglish: "pichle over ke boundaries" },
     regular: { en: "boundaries in the last over", hinglish: "pichle over ke boundaries" },
-    nerd: { en: "recent boundaries & run bleed", hinglish: "recent boundaries & run bleed" },
+    nerd: { en: "recent boundaries & run bleed", hinglish: "pichle over ke boundaries" },
   },
   set_batter: {
     newbie: { en: "settled batter at the crease", hinglish: "set batter aur wickets" },
     regular: { en: "settled batter & wickets down", hinglish: "set batter aur wickets" },
-    nerd: { en: "set batter (balls faced) & wickets state", hinglish: "set batter (balls faced) & wickets" },
+    nerd: { en: "set batter (balls faced) & wickets state", hinglish: "set batter aur wickets" },
   },
   set_batter_fast: {
     newbie: { en: "batter scoring fast", hinglish: "tez khelta batter" },
     regular: { en: "batter scoring quickly & wickets", hinglish: "tez scoring aur wickets" },
-    nerd: { en: "fast-scoring batter & wickets state", hinglish: "fast-scoring batter & wickets state" },
+    nerd: { en: "fast-scoring batter & wickets state", hinglish: "tez scoring aur wickets" },
   },
   venue: {
-    newbie: { en: "how this ground has played for spin", hinglish: "is ground par spin ka record kaisa raha hai" },
-    regular: { en: "how this ground has played for spin", hinglish: "is ground par spin ka record kaisa raha hai" },
-    nerd: { en: "venue spin tendency", hinglish: "venue spin tendency" },
+    newbie: { en: "how this ground has played for spin", hinglish: "is ground par spin ka record" },
+    regular: { en: "how this ground has played for spin", hinglish: "is ground par spin ka record" },
+    nerd: { en: "venue spin tendency", hinglish: "is ground par spin ka record" },
   },
   form: {
     newbie: { en: "recent match form", hinglish: "pichle matches ki form" },
     regular: { en: "recent 5-match form", hinglish: "pichle 5 matches ki form" },
-    nerd: { en: "rolling 5-match form", hinglish: "rolling 5-match form" },
+    nerd: { en: "rolling 5-match form", hinglish: "pichle 5 matches ki form" },
   },
   pitch: {
     newbie: { en: "dry, slowing pitch", hinglish: "sukhi aur dheemi pitch" },
     regular: { en: "dry, slowing surface", hinglish: "sukhi, dheemi surface" },
-    nerd: { en: "pitch condition assumption", hinglish: "pitch condition assumption" },
+    nerd: { en: "pitch condition assumption", hinglish: "sukhi, dheemi pitch" },
   },
 };
 

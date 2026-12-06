@@ -424,7 +424,8 @@ async function renderDecision(decision, isAtStart = false) {
     el("decisionTypeBadge").textContent = "Demo-scripted";
     el("decisionTypeBadge").className = "badge badge-scripted";
     el("weightsBadge").textContent = "No fielder data";
-    el("decisionHeadline").textContent = `Over ${decision.over}: ${decision.title}`;
+    const shuffleTitle = state.language === "hinglish" && decision.titleHi ? decision.titleHi : decision.title;
+    el("decisionHeadline").textContent = `Over ${decision.over}: ${shuffleTitle}`;
     el("whySection").classList.add("hidden");
     el("domainRulesBox").classList.add("hidden");
     el("breakItBtn").disabled = true;
@@ -455,13 +456,32 @@ async function renderDecision(decision, isAtStart = false) {
   el("decisionHeadline").textContent = `${prefix}: ${state.timeline.matchMeta.captain} brings on ${decision.bowler} (${decision.bowlerStyleLabel})`;
 
   const labelCtx = { setBatterTrigger: facts.setBatterTrigger };
+  const isHi = state.language === "hinglish";
+  const whyTitleEl = document.querySelector("#whySection .why-title");
+  const notIntentionEl = document.querySelector("#whySection .not-intention-note");
+  const altHeadingEl = document.querySelector("#alternativesBlock .alt-heading");
+  if (whyTitleEl) {
+    whyTitleEl.textContent = isHi
+      ? "Model mein is factor ka asar"
+      : "How much this factor mattered in the model";
+  }
+  if (notIntentionEl) {
+    notIntentionEl.textContent = isHi
+      ? "Yeh captain ke dimaag ki percentage nahi hai."
+      : "This is not the chance the captain thought this.";
+  }
+  if (altHeadingEl) {
+    altHeadingEl.textContent = isHi ? "Doosra mumkin factor" : "Other possible factor";
+  }
 
   if (reasonResult.typicalChoiceOnly) {
     el("whySection").classList.remove("hidden");
-    el("topReasonLabel").textContent = "A typical choice here";
+    el("topReasonLabel").textContent = isHi ? "Yahan ek aam choice" : "A typical choice here";
     el("confidenceBarFill").style.width = "0%";
     el("confidenceBarTrack").setAttribute("aria-valuenow", "0");
-    el("topReasonPct").textContent = "No factor strongly favoured this type over average";
+    el("topReasonPct").textContent = isHi
+      ? "Kisi ek factor ne average se zyada asar nahi dikhaya"
+      : "No factor strongly favoured this type over average";
     el("mostlySingleNote").classList.add("hidden");
     el("alternativesBlock").classList.add("hidden");
   } else {
@@ -478,6 +498,7 @@ async function renderDecision(decision, isAtStart = false) {
     el("topReasonPct").textContent = `${pct}%`;
 
     if (reasonResult.mostlySingleFactor) {
+      el("mostlySingleNote").textContent = isHi ? "Zyadatar yahi ek factor" : "Mostly this one factor";
       el("mostlySingleNote").classList.remove("hidden");
       el("alternativesBlock").classList.add("hidden");
     } else {
@@ -526,7 +547,7 @@ async function fetchAndShowExplanation(facts) {
     const preVerdict = validateExplanation(
       { text: pre.text, reasons_used: pre.reasonsUsed },
       facts,
-      { level: lvl }
+      { level: lvl, language: lang, llmMode: "paraphrase", baselineText: templateFallback }
     );
     if (preVerdict.ok) {
       setExplanationOutput(preVerdict.text, formatProviderLabel(pre.provider, "pre-generated"));
@@ -551,7 +572,7 @@ async function fetchAndShowExplanation(facts) {
     const verdict = validateExplanation(
       { text: data.text, reasons_used: data.reasonsUsed },
       facts,
-      { level: lvl }
+      { level: lvl, language: lang, llmMode: "paraphrase", baselineText: templateFallback }
     );
     if (verdict.ok) {
       const rawSrc = data.source || "template";

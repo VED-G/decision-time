@@ -19,6 +19,30 @@ const JARGON_REGEX = /\b(phases?|quotas?|weights?|probabilit(?:y|ies)|models?|ma
 
 export const GENDERED_PRONOUN_REGEX = /\b(he|him|his|she|her|hers|himself|herself)\b/i;
 
+export const HINGLISH_DISALLOWED_EN_REGEX =
+  /\b(likely|probably|possibly|plausibly|perhaps|drives?|attributes?|accounts?\s+for|inference|probability|factor\s+share)\b/i;
+
+const FILLER_OR_ADVICE_PATTERNS = [
+  /\bdhyan\s+se\s+khel/i,
+  /\bsambhal\s+kar\s+khel/i,
+  /\bkhelna\s+hoga\b/i,
+  /\bdekhna\s+hoga\b/i,
+  /\bmain\s+focus\b/i,
+  /\byeh\s+(?:un|in)?ka\s+plan\s+hai\b/i,
+  /\byahi\s+plan\s+hai\b/i,
+  /\bplay\s+carefully\b/i,
+  /\bneeds?\s+to\s+be\s+watched\b/i,
+  /\bsmart\s+choice\s+for\s+the\s+team\b/i,
+  /\b(?:should|must|have\s+to|ought\s+to)\s+(?:play|be\s+careful|be\s+watched|stay|keep|focus|watch)\b/i,
+];
+
+const TOKEN_STOPWORDS = new Set([
+  "the", "and", "for", "with", "that", "this", "from", "here", "there", "likely",
+  "probably", "perhaps", "yahan", "mein", "hain", "hai", "aur", "par", "se", "ki",
+  "ka", "ke", "ko", "bhi", "toh", "yeh", "lagta", "shayad", "hoga", "sakta", "sakti",
+  "raha", "rahe", "rahi", "gaya", "gayi", "gaye", "hua", "hui", "kar", "liye",
+]);
+
 const BANNED_CAUSE_PATTERNS = [
   /\bmanage\s+(?:the\s+|his\s+)?pressure\b/i,
   /\bpressure\s+(?:ko\s+|par\s+)?manage\b/i,
@@ -127,7 +151,7 @@ function countSentences(text) {
   return parts.length;
 }
 
-function splitSentences(text) {
+export function splitSentences(text) {
   const noDecimals = text.replace(/\d+\.\d+/g, (m) => m.replace(".", "_"));
   return noDecimals
     .split(/[.!?]+/)
@@ -146,6 +170,28 @@ function sentenceHasAllowedHook(sentence, allowedReasonIds) {
     }
   }
   return false;
+}
+
+function buildParaphraseContentTokens(baselineText, facts) {
+  const tokens = new Set();
+  const addTokensFrom = (str) => {
+    for (const m of String(str || "").toLowerCase().matchAll(/[a-z0-9.%-]+/g)) {
+      const tok = m[0].replace(/^[^a-z0-9]+|[^a-z0-9%]+$/g, "");
+      if (tok && !TOKEN_STOPWORDS.has(tok) && (tok.length >= 3 || /^\d+$/.test(tok))) {
+        tokens.add(tok);
+      }
+    }
+  };
+  addTokensFrom(baselineText);
+  for (const name of facts.allowedNames || []) {
+    addTokensFrom(name);
+  }
+  for (const rid of facts.allowedReasonIds || []) {
+    for (const kw of REASON_HOOKS[rid] || []) {
+      addTokensFrom(kw);
+    }
+  }
+  return tokens;
 }
 
 export function parseStructuredReply(input) {
@@ -185,7 +231,13 @@ export function parseStructuredReply(input) {
  * Validate LLM text (and optional reasons_used array) against computed facts and level rules.
  */
 export function validateExplanation(input, facts, options = {}) {
-  const { level = null, requireReasonsUsed = false } = options;
+  const {
+    level = null,
+    language = null,
+    llmMode = null,
+    baselineText = null,
+    requireReasonsUsed = false,
+  } = options;
   const { text, reasonsUsed } = parseStructuredReply(input);
 
   if (typeof text !== "string" || text.trim().length < 10) {
@@ -332,6 +384,50 @@ export function validateExplanation(input, facts, options = {}) {
   const gm = trimmed.match(GENDERED_PRONOUN_REGEX);
   if (gm) {
     return { ok: false, reason: `gendered_pronoun:${gm[0].toLowerCase()}`, text: trimmed, reasonsUsed };
+  }
+
+  // 12. Advice / filler opinion sentence check
+  for (const re of FILLER_OR_ADVICE_PATTERNS) {
+    const fm = trimmed.match(re);
+    if (fm) {
+      return { ok: false, reason: `filler_or_advice:${fm[0].toLowerCase()}`, text: trimmed, reasonsUsed };
+    }
+  }
+
+  // 13. Hinglish language purity check (no English hedges or jargon verbs in Hinglish)
+  if (language === "hinglish") {
+    const hm = trimmed.match(HINGLISH_DISALLOWED_EN_REGEX);
+    if (hm) {
+      return { ok: false, reason: `hinglish_english_mix:${hm[0].toLowerCase()}`, text: trimmed, reasonsUsed };
+    }
+  }
+
+  // 14. Paraphrase strictness: exact sentence count and content token reuse per sentence
+  if (llmMode === "paraphrase" && baselineText) {
+    const baseSentences = splitSentences(baselineText);
+    const outSentences = splitSentences(trimmed);
+    if (outSentences.length !== baseSentences.length) {
+      return {
+        ok: false,
+        reason: `paraphrase_sentence_count:${outSentences.length}!=${baseSentences.length}`,
+        text: trimmed,
+        reasonsUsed,
+      };
+    }
+    const allowedTokens = buildParaphraseContentTokens(baselineText, facts);
+    for (const sentence of outSentences) {
+      const lower = sentence.toLowerCase();
+      let hasToken = false;
+      for (const tok of allowedTokens) {
+        if (lower.includes(tok)) {
+          hasToken = true;
+          break;
+        }
+      }
+      if (!hasToken) {
+        return { ok: false, reason: "paraphrase_filler_sentence", text: trimmed, reasonsUsed };
+      }
+    }
   }
 
   return { ok: true, reason: null, text: trimmed, reasonsUsed };

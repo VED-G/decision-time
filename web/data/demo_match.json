@@ -216,7 +216,9 @@
       "decisionType": "field_shuffle",
       "source": "demo-scripted",
       "title": "Deep square leg pushed to the boundary",
-      "detail": "Captain Kabir Verma drops deep square leg back from the ring before over 3 after two early boundaries."
+      "titleHi": "Deep square leg boundary par bheja gaya",
+      "detail": "Captain Kabir Verma likely drops deep square leg back from the ring before over 3 after two early boundaries.",
+      "detailHi": "Shayad do shuruati boundaries ke baad captain Kabir Verma ne over 3 se pehle deep square leg ko boundary par bheja hai."
     },
     {
       "id": "shuffle-over-9",
@@ -225,7 +227,9 @@
       "decisionType": "field_shuffle",
       "source": "demo-scripted",
       "title": "Mid-off brought inside the circle",
-      "detail": "Captain Kabir Verma brings mid-off up into the circle to squeeze singles against spin in over 9."
+      "titleHi": "Mid-off circle ke andar bulaya gaya",
+      "detail": "Captain Kabir Verma likely brings mid-off up into the circle to squeeze singles against spin in over 9.",
+      "detailHi": "Over 9 mein spin ke khilaaf singles rokne ke liye shayad captain Kabir Verma ne mid-off ko circle ke andar bulaya hai."
     },
     {
       "id": "shuffle-over-19",
@@ -234,7 +238,9 @@
       "decisionType": "field_shuffle",
       "source": "demo-scripted",
       "title": "Fine leg and third man dropped back",
-      "detail": "Captain Kabir Verma stations both fine leg and third man on the boundary for wide-yorker protection in over 19."
+      "titleHi": "Fine leg aur third man boundary par bheje gaye",
+      "detail": "Captain Kabir Verma likely stations both fine leg and third man on the boundary for wide-yorker protection in over 19.",
+      "detailHi": "Over 19 mein wide-yorker plan ke liye shayad captain Kabir Verma ne fine leg aur third man ko boundary par rakha hai."
     }
   ],
   "events": [

@@ -172,9 +172,12 @@ export function buildMatchTimeline(match) {
         source: "demo-scripted",
         isKeyMoment: false,
         over,
+        beforeOver: shuffle.beforeOver,
         beforeSeq: firstEv.seq,
         title: shuffle.title,
+        titleHi: shuffle.titleHi || shuffle.title,
         detail: shuffle.detail,
+        detailHi: shuffle.detailHi || shuffle.detail,
         phase,
       });
     }
