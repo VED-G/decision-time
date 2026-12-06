@@ -1,6 +1,6 @@
 # Why Did He Do That?
 
-A mobile-first T20 live-match explainer for casual cricket fans. During a simulated T20 chase, the app explains why the fielding captain likely made each bowling change at the fan's chosen depth (**Newbie** / **Regular** / **Nerd**) and language (**English** / **Hinglish**), and evaluates each completed over against a seeded Monte Carlo counterfactual with honest uncertainty.
+A mobile-first T20 live-match explainer for casual cricket fans. During a simulated T20 chase, the app explains why the fielding captain likely made each mid-innings bowling change at the fan's chosen depth (**Newbie** / **Regular** / **Nerd**) and language (**English** / **Hinglish**), and evaluates each completed over against a seeded Monte Carlo counterfactual with honest uncertainty.
 
 **Core principle:** *Code decides, the LLM only phrases.* Every probability, number, player name, and outcome range is computed deterministically in JavaScript from either hand-set fallback weights or data-fitted coefficients. Every LLM response passes a strict allow-list validator before display, and any rejection falls back to deterministic templates.
 
@@ -8,10 +8,10 @@ A mobile-first T20 live-match explainer for casual cricket fans. During a simula
 
 ## Architecture
 
-1. **Data & Training Pipeline (`/pipeline`)** — Python (`check_data.py`, `train.py`) verifies player coverage, fits **Model A** (8-outcome ball distribution smoothed toward phase baseline) and **Model B** (logistic regression predicting `P(spin)` vs `P(pace)` at over start) on `2024-03-01`–`2025-12-31` with a chronological `2026+` hold-out split, and exports compact JSON (`web/data/coefficients.json`, `metrics.json`).
-2. **Pure JS Engine (`/web/engine`)** — Framework-free ES modules consume a plain ball-by-ball event format (`match_state.js`), rank the 5 candidate reasons via active weights (`reasons.js`), construct a strict allow-list (`facts.js`), validate LLM prose (`validator.js`), fall back to hand-written templates (`templates.js`), and run 2,000-trial seeded counterfactual simulations (`sim.js`).
-3. **Serverless Phrasing API (`/api/explain.js`)** — Provider-agnostic endpoint (`Groq` primary -> `Gemini` fallback -> deterministic `template`) with short timeouts, `decisionId + level + language` caching, per-IP rate limiting, input size cap, and server-side validation.
-4. **Mobile-First UI (`/web`)** — Single-screen light/dark interface with simulated-match banner, playback controls, fan level slider, English/Hinglish toggle, `"Templates only"` switch, `"Try to break it"` adversarial validator demo, `"Did it work?"` Monte Carlo range card, and live `"How it works"` telemetry panel.
+1. **Data & Training Pipeline (`/pipeline`)** — Python (`check_data.py`, `train.py`) verifies player coverage, fits **Model A** (8-outcome ball distribution smoothed toward phase baseline) and **Model B** (logistic regression predicting `P(spin)` vs `P(pace)` at over start, including leakage-free expanding venue tendency and rolling 5-match recent form) on `2024-03-01`–`2025-12-31` with a chronological `2026+` hold-out split, and exports compact JSON (`web/data/coefficients.json`, `metrics.json`).
+2. **Pure JS Engine (`/web/engine`)** — Framework-free ES modules consume a plain ball-by-ball event format (`match_state.js`), support **Key moments** (default) and **Full match** viewing modes (`ui_controller.js`), rank candidate reasons with threshold-gated display (`reasons.js`), construct a strict allow-list (`facts.js`), validate structured LLM JSON (`validator.js`), fall back to short plain templates (`templates.js`), and run 2,000-trial seeded counterfactual simulations (`sim.js`).
+3. **Serverless Phrasing API (`/api/explain.js`)** — Provider-agnostic endpoint (`Groq` primary -> `Gemini` fallback -> deterministic `template`) requesting JSON `{"text": "...", "reasons_used": [...]}` with short timeouts, `decisionId + level + language` caching, per-IP rate limiting, input size cap, and server-side validation.
+4. **Mobile-First UI (`/web`)** — Designed for `360–430px` phones (and centered `420px` frame + docked `How it works` panel at `>= 1024px`) with light/dark theme, sticky `48px` bottom action bar, gear-opened Settings bottom sheet (mode, Newbie/Regular/Nerd segmented control, English/Hinglish, Templates only, Reset), `"Try to break it"` adversarial validator demo, and Tier 3 `"Did it work?"` range card.
 
 ---
 
@@ -43,37 +43,40 @@ python -m pytest pipeline/tests -v
 
 ---
 
-## Hold-Out Metrics (Chronological Split)
+## Hold-Out Metrics & Ablation (Chronological Split)
 
-Evaluated on `2026-01-01+` matches (`1,439` overs, `8,970` balls with known batter hand + pace/spin bowler) after training on `2024-03-01` to `2025-12-31` (`4,420` overs, `27,481` balls):
+Model B is **fitted on 4,420 overs (27,481 balls)** from `2024-03-01` to `2025-12-31` and evaluated chronologically on `2026-01-01+` matches (`1,439` overs, `8,970` balls with known batter hand + pace/spin bowler):
 
-- **Model B (Captain Pace/Spin Choice) Test Log-Loss:** `0.55802` vs. `0.55895` (2024–2025 phase-only baseline) and `0.58152` (all-seasons 2008–2025 phase-only baseline, `22,341` overs).
-- **Model B Brier Score / Accuracy:** `0.18874` / `70.05%`.
-- **Model A (8-Class Ball Outcomes) Test Log-Loss:** `1.63208` vs. `1.63645` (phase-only baseline).
+- **Honest summary:** *Phase explains almost all of this choice. Other factors added little on held-out data.* (`+0.510%` relative log-loss improvement over phase-only).
+- **Hold-out ablation (`2026` test set, `n = 1,439` overs):**
+  - `Phase only`: log-loss `0.55895` (baseline)
+  - `Phase + venue tendency`: log-loss `0.55686` (`+0.374%` relative)
+  - `Phase + recent form`: log-loss `0.55691` (`+0.365%` relative)
+  - `Phase + venue + form`: log-loss `0.55549` (`+0.620%` relative)
+  - `Phase + state + matchup`: log-loss `0.55802` (`+0.167%` relative)
+  - `Full model (state + matchup + venue + form)`: log-loss `0.55610` (`+0.510%` relative; Brier `0.18692`, accuracy `71.65%`)
+- **All-seasons phase-only baseline (`2008–2025`, `22,341` overs -> `2026` test):** log-loss `0.58152`.
+- **Model A (8-class ball outcomes, Dirichlet-smoothed `alpha = 50`):** test log-loss `1.63208` vs. `1.63645` (phase baseline).
 
-Full calibration bins and cell counts are stored in [`metrics.json`](metrics.json).
+Full calibration bins (with `>5pp` predicted-vs-actual deviation flags) and cell counts are stored in [`metrics.json`](metrics.json).
 
 ---
 
 ## Scope & Honest Limits
 
-- **Simulated match only:** The demo innings (`web/data/demo_match.json`) uses fictional teams (*Coastal Strikers* vs *Deccan Hawks*) and fictional players with hand-assigned batting hands and bowling styles. No live match feed is connected.
-- **Inferences, not intentions:** The model learns statistical patterns that correlate with captains' bowling-type choices (`pace` vs `spin`); it does not know what any captain was thinking.
-- **Demo-scripted field shuffles:** The dataset contains no fielder positions, so only bowling changes are modelled. The 3 field shuffles in the demo are hand-scripted and visibly tagged **`Demo-scripted`**.
-- **Hand-set vs. fitted weights:** The engine prefers `web/data/coefficients.json` (fitted on `27,481` balls from 2024–2025) when valid and falls back to `web/data/fallback_weights.json` (`demo assumptions`) otherwise, displaying the active source in the UI.
-- **Modest predictive edge over phase alone:** Hold-out log-loss improves modestly over the 2024–2025 phase-only baseline (`0.55802` vs `0.55895`), reflecting that phase dominates pace/spin selection when granular match-ups (e.g., exact batter-vs-bowler-subtype history and pitch/ground wear) are absent.
-- **One over is a small sample:** Tier 3 Monte Carlo comparisons (`2,000` seeded runs) report outcome ranges (`p10–p90`, min/max) and percentiles rather than pass/fail verdicts.
+- **Simulated match & scripted inputs:** The demo innings (`web/data/demo_match.json`) uses fictional teams (*Coastal Strikers* vs *Deccan Hawks*) and fictional players. Conditions (`dew`, `wind`), ground tendencies, and player recent-form chips in the demo are **scripted for the demo**, and field shuffles are tagged **`demo-scripted`** because the dataset has no fielder positions.
+- **Inferences, not intentions:** The model learns what correlates with captains' pace-vs-spin choices, not their intentions. Factor share shows how much a factor mattered in the model, not the chance the captain thought it.
+- **Domain assumptions kept separate:** Dew and wind have no data in `IPL-DATASET`, so heavy dew / breezy wind rules are labelled **`assumption, not fitted`** and are never mixed into fitted factor shares.
+- **Validator limits:** The structured validator (`reasons_used` allow-list, banned-cause phrases in English and Hinglish, word/sentence caps, Newbie/Regular jargon ban, number/entity allow-lists, hedge check, and future-leakage guards) reduces invented causes, **but cannot catch every subtle invented cause — which is why explanations are kept short.**
+- **Tier 3 counterfactual uncertainty:** The `"Did it work?"` card runs `2,000` seeded overs of the alternative bowler type using Model A and reports outcome ranges (`p10–p90`, min/max) and percentiles with *"One over is a small sample"* — never a pass/fail verdict.
+- **Unconfirmed data origin:** Dataset metadata comes from [`ritesh-ojha/IPL-DATASET`](https://github.com/ritesh-ojha/IPL-DATASET) (**MIT License**, Copyright © 2022 Ritesh Ojha). Its README does not state the upstream origin of the match data, so provenance remains **unconfirmed**.
 
 ---
 
-## Data Credits, Licence & API Docs
+## API Docs Consulted
 
-- **Dataset:** [`ritesh-ojha/IPL-DATASET`](https://github.com/ritesh-ojha/IPL-DATASET) — **MIT License** (Copyright © 2022 Ritesh Ojha).
-  - Files used: `csv/Ball_By_Ball_Match_Data.csv` (`295,732` balls across `1,243` matches, `2008-04-18` to `2026-05-31`), `csv/Match_Info.csv`, and `csv/2024_players_details.csv` (`261` players).
-  - **Provenance note:** The dataset repository README does not state the upstream origin of the match JSON/CSV files, so upstream provenance remains **unconfirmed**.
-- **LLM API documentation consulted (verified 2026-12-05):**
-  - Groq Chat Completions & Supported Models docs (`console.groq.com/docs/models`, `https://api.groq.com/openai/v1/chat/completions`, `GROQ_MODEL` env var).
-  - Google Gemini `generateContent` REST & `gemini-2.5-flash` docs (`ai.google.dev`, `https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent` with `x-goog-api-key`, `systemInstruction`, `generationConfig.maxOutputTokens`, and `thinkingConfig.thinkingBudget`, `GEMINI_MODEL` env var).
+- **Groq Chat Completions & Supported Models:** `console.groq.com/docs/models` and `https://api.groq.com/openai/v1/chat/completions` (`GROQ_MODEL` env var), verified `2026-12-05`.
+- **Google Gemini `generateContent` REST & `gemini-2.5-flash`:** `ai.google.dev` (`https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent` with `x-goog-api-key`, `systemInstruction`, `generationConfig.maxOutputTokens`, and `thinkingConfig.thinkingBudget`), verified `2026-12-05`.
 
 ---
 
