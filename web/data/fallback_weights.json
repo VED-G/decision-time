@@ -1,5 +1,5 @@
 {
-  "schemaVersion": 2,
+  "schemaVersion": 3,
   "weightsSource": "demo assumptions",
   "fitted": false,
   "fittedOnBalls": 0,
@@ -7,12 +7,13 @@
   "uiConfig": {
     "alternativeMinShare": 0.2,
     "dominantShareThreshold": 0.6,
+    "minPositiveContribution": 0.02,
+    "minTotalPositiveContribution": 0.05,
     "recentFormMatches": 5
   },
   "modelB": {
     "description": "Hand-set Tier 1 rule weights predicting log-odds of spin vs pace (+ favors spin, - favors pace).",
     "intercept": -0.35,
-    "temperature": 1.0,
     "features": {
       "phase_middle": 1.35,
       "phase_death": -1.45,
@@ -27,6 +28,21 @@
       "venue_spin_econ_diff": -0.2,
       "avail_spin_vs_pace_econ_diff": -0.15,
       "batter_recent_sr_diff": -0.1
+    },
+    "featureMeans": {
+      "phase_middle": 0.45,
+      "phase_death": 0.25,
+      "wickets_down": 0.25,
+      "req_rate_excess": 0.2,
+      "striker_lhb": 0.35,
+      "quota_spin_avail_diff": 0.0,
+      "prev_over_runs_high": 0.2,
+      "prev_over_boundaries": 0.5,
+      "set_batter_score": 0.2,
+      "venue_spin_share_diff": 0.0,
+      "venue_spin_econ_diff": 0.0,
+      "avail_spin_vs_pace_econ_diff": 0.0,
+      "batter_recent_sr_diff": 0.0
     },
     "reasonFeatureGroups": {
       "phase": ["phase_middle", "phase_death"],

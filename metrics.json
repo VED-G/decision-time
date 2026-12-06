@@ -64,12 +64,19 @@
     "testBalls": 8970,
     "allSeasonsPhaseBaselineTrainDecisions": 22341,
     "testSpinRate": 0.3398,
+    "alwaysPaceAccuracy": 0.6602,
     "testLogLoss": 0.5561,
     "baselineLogLoss": 0.55895,
     "relativeImprovementPct": 0.51,
     "allSeasonsPhaseBaselineLogLoss": 0.58152,
     "testBrierScore": 0.18692,
     "testAccuracy": 0.7165,
+    "betterHeldOutModel": "plus_both",
+    "plusBothVsFullCi95": [
+      -0.0068,
+      0.00858
+    ],
+    "plusBothVsFullCiExcludesZero": false,
     "ablation": [
       {
         "id": "phase_only",
@@ -80,7 +87,9 @@
         "testAccuracy": 0.6956,
         "deltaVsPhaseOnly": 0.0,
         "relativeLiftPct": 0.0,
-        "helpsOnHoldout": false
+        "ci95Low": 0.0,
+        "ci95High": 0.0,
+        "ciExcludesZero": false
       },
       {
         "id": "plus_venue",
@@ -91,7 +100,9 @@
         "testAccuracy": 0.6956,
         "deltaVsPhaseOnly": 0.00209,
         "relativeLiftPct": 0.374,
-        "helpsOnHoldout": true
+        "ci95Low": 0.00076,
+        "ci95High": 0.00346,
+        "ciExcludesZero": true
       },
       {
         "id": "plus_form",
@@ -102,7 +113,9 @@
         "testAccuracy": 0.7151,
         "deltaVsPhaseOnly": 0.00204,
         "relativeLiftPct": 0.365,
-        "helpsOnHoldout": true
+        "ci95Low": -0.00405,
+        "ci95High": 0.00894,
+        "ciExcludesZero": false
       },
       {
         "id": "plus_both",
@@ -113,7 +126,9 @@
         "testAccuracy": 0.7165,
         "deltaVsPhaseOnly": 0.00347,
         "relativeLiftPct": 0.62,
-        "helpsOnHoldout": true
+        "ci95Low": -0.00284,
+        "ci95High": 0.01061,
+        "ciExcludesZero": false
       },
       {
         "id": "core_state_matchup",
@@ -124,7 +139,9 @@
         "testAccuracy": 0.7005,
         "deltaVsPhaseOnly": 0.00093,
         "relativeLiftPct": 0.167,
-        "helpsOnHoldout": true
+        "ci95Low": -0.00496,
+        "ci95High": 0.00668,
+        "ciExcludesZero": false
       },
       {
         "id": "full_model",
@@ -135,9 +152,13 @@
         "testAccuracy": 0.7165,
         "deltaVsPhaseOnly": 0.00285,
         "relativeLiftPct": 0.51,
-        "helpsOnHoldout": true
+        "ci95Low": -0.00905,
+        "ci95High": 0.01495,
+        "ciExcludesZero": false
       }
     ],
+    "calibrationMinBinCount": 30,
+    "calibrationOmittedSmallBins": 1,
     "calibration": [
       {
         "binLabel": "0\u201320%",
@@ -169,14 +190,6 @@
         "meanPred": 0.6599,
         "actualRate": 0.5894,
         "diffPctPts": 7.04,
-        "flagOver5pp": true
-      },
-      {
-        "binLabel": "80\u2013100%",
-        "count": 1,
-        "meanPred": 0.8243,
-        "actualRate": 0.0,
-        "diffPctPts": 82.43,
         "flagOver5pp": true
       }
     ]

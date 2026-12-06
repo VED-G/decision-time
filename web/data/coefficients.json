@@ -1,5 +1,5 @@
 {
-  "schemaVersion": 2,
+  "schemaVersion": 3,
   "weightsSource": "fitted on 4,420 overs (27,481 balls)",
   "fitted": true,
   "fittedOnBalls": 27481,
@@ -8,12 +8,15 @@
   "uiConfig": {
     "alternativeMinShare": 0.2,
     "dominantShareThreshold": 0.6,
+    "minPositiveContribution": 0.02,
+    "minTotalPositiveContribution": 0.05,
     "recentFormMatches": 5
   },
   "modelB": {
-    "description": "Logistic regression predicting P(spin) vs P(pace) at over start, fitted on 2024-2025 IPL-DATASET overs.",
+    "description": "Logistic regression predicting P(spin) vs P(pace) at over start (not individual bowler), fitted on 2024-2025 IPL-DATASET overs.",
+    "activeModelId": "full_model",
+    "modelSelectionNote": "plus_both achieved slightly lower held-out log-loss than full_model, but the difference is tiny and full_model retains state/matchup/quota coefficients needed for per-factor attribution.",
     "intercept": -1.945784,
-    "temperature": 1.0,
     "features": {
       "phase_middle": 2.311036,
       "phase_death": 0.623388,
@@ -28,6 +31,21 @@
       "venue_spin_econ_diff": -0.091012,
       "avail_spin_vs_pace_econ_diff": -0.540826,
       "batter_recent_sr_diff": -0.056381
+    },
+    "featureMeans": {
+      "phase_middle": 0.458371,
+      "phase_death": 0.227376,
+      "wickets_down": 0.244751,
+      "req_rate_excess": 0.247005,
+      "striker_lhb": 0.379412,
+      "quota_spin_avail_diff": 0.34737,
+      "prev_over_runs_high": 0.260464,
+      "prev_over_boundaries": 0.585407,
+      "set_batter_score": 0.253821,
+      "venue_spin_share_diff": 0.001244,
+      "venue_spin_econ_diff": 0.023591,
+      "avail_spin_vs_pace_econ_diff": -0.323564,
+      "batter_recent_sr_diff": 0.005006
     },
     "reasonFeatureGroups": {
       "phase": [

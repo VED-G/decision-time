@@ -28,6 +28,10 @@ RECENT_FORM_N_MATCHES = 5
 VENUE_PRIOR_ALPHA_OVERS = 30.0
 ALTERNATIVE_MIN_SHARE = 0.20
 DOMINANT_SHARE_THRESHOLD = 0.60
+MIN_POSITIVE_CONTRIBUTION = 0.02
+MIN_TOTAL_POSITIVE_CONTRIBUTION = 0.05
+BOOTSTRAP_SAMPLES = 1000
+MIN_CALIBRATION_BIN_COUNT = 30
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 RAW_DIR = Path(__file__).resolve().parent / ".raw_data"
@@ -462,9 +466,10 @@ def fit_model_a(balls_2024: pd.DataFrame, bat_hand: dict[str, str], bowl_type: d
     return model_a_export, model_a_metrics
 
 
-def build_calibration_table(y_true: np.ndarray, y_prob: np.ndarray, n_bins: int = 5) -> list[dict]:
+def build_calibration_table(y_true: np.ndarray, y_prob: np.ndarray, n_bins: int = 5) -> tuple[list[dict], int]:
     edges = np.linspace(0.0, 1.0, n_bins + 1)
     rows = []
+    omitted_small = 0
     for i in range(n_bins):
         lo, hi = edges[i], edges[i + 1]
         if i == n_bins - 1:
@@ -473,6 +478,9 @@ def build_calibration_table(y_true: np.ndarray, y_prob: np.ndarray, n_bins: int 
             mask = (y_prob >= lo) & (y_prob < hi)
         cnt = int(mask.sum())
         if cnt == 0:
+            continue
+        if cnt < MIN_CALIBRATION_BIN_COUNT:
+            omitted_small += 1
             continue
         mean_pred = float(y_prob[mask].mean())
         actual_rate = float(y_true[mask].mean())
@@ -485,7 +493,40 @@ def build_calibration_table(y_true: np.ndarray, y_prob: np.ndarray, n_bins: int 
             "diffPctPts": diff_pp,
             "flagOver5pp": bool(abs(mean_pred - actual_rate) > 0.05),
         })
-    return rows
+    return rows, omitted_small
+
+
+def bootstrap_ll_improvement_ci(
+    match_ids: np.ndarray,
+    y_true: np.ndarray,
+    p_base: np.ndarray,
+    p_cand: np.ndarray,
+    n_boot: int = BOOTSTRAP_SAMPLES,
+    seed: int = SEED,
+) -> tuple[float, float, bool]:
+    """Match-cluster bootstrap 95% CI for (log_loss_base - log_loss_cand)."""
+    eps = 1e-15
+    pb = np.clip(p_base, eps, 1.0 - eps)
+    pc = np.clip(p_cand, eps, 1.0 - eps)
+    ll_b = -(y_true * np.log(pb) + (1.0 - y_true) * np.log(1.0 - pb))
+    ll_c = -(y_true * np.log(pc) + (1.0 - y_true) * np.log(1.0 - pc))
+    diff_per_over = ll_b - ll_c
+
+    unique_matches = np.unique(match_ids)
+    match_sums = np.array([diff_per_over[match_ids == m].sum() for m in unique_matches])
+    match_counts = np.array([(match_ids == m).sum() for m in unique_matches], dtype=float)
+
+    rng = np.random.default_rng(seed)
+    n_m = len(unique_matches)
+    boot_deltas = np.empty(n_boot, dtype=float)
+    for b in range(n_boot):
+        idx = rng.integers(0, n_m, size=n_m)
+        boot_deltas[b] = match_sums[idx].sum() / match_counts[idx].sum()
+
+    lo = float(np.percentile(boot_deltas, 2.5))
+    hi = float(np.percentile(boot_deltas, 97.5))
+    excludes_zero = bool(lo > 0.0 or hi < 0.0)
+    return round(lo, 5), round(hi, 5), excludes_zero
 
 
 def fit_and_eval_subset(
@@ -534,12 +575,12 @@ def main() -> None:
 
     # Ablation ladder requested: phase-only, + venue, + form, + both, plus full state+matchup model
     phase_cols = ["phase_middle", "phase_death"]
-    _, _, ll_phase, brier_phase, acc_phase = fit_and_eval_subset(train_overs, test_overs, phase_cols, c_reg=1e6)
-    _, _, ll_phase_venue, brier_pv, acc_pv = fit_and_eval_subset(train_overs, test_overs, phase_cols + VENUE_FEATURES)
-    _, _, ll_phase_form, brier_pf, acc_pf = fit_and_eval_subset(train_overs, test_overs, phase_cols + FORM_FEATURES)
-    _, _, ll_phase_both, brier_pb, acc_pb = fit_and_eval_subset(train_overs, test_overs, phase_cols + VENUE_FEATURES + FORM_FEATURES)
+    _, p_phase, ll_phase, brier_phase, acc_phase = fit_and_eval_subset(train_overs, test_overs, phase_cols, c_reg=1e6)
+    _, p_pv, ll_phase_venue, brier_pv, acc_pv = fit_and_eval_subset(train_overs, test_overs, phase_cols + VENUE_FEATURES)
+    _, p_pf, ll_phase_form, brier_pf, acc_pf = fit_and_eval_subset(train_overs, test_overs, phase_cols + FORM_FEATURES)
+    clf_pb, p_pb, ll_phase_both, brier_pb, acc_pb = fit_and_eval_subset(train_overs, test_overs, phase_cols + VENUE_FEATURES + FORM_FEATURES)
 
-    _, _, ll_core, brier_core, acc_core = fit_and_eval_subset(train_overs, test_overs, CORE_FEATURES)
+    _, p_core, ll_core, brier_core, acc_core = fit_and_eval_subset(train_overs, test_overs, CORE_FEATURES)
     clf_full, p_full, ll_full, brier_full, acc_full = fit_and_eval_subset(train_overs, test_overs, ALL_FEATURES)
 
     # All-seasons phase-only baseline
@@ -550,9 +591,16 @@ def main() -> None:
     p_phase_all = clf_phase_all.predict_proba(test_overs[phase_cols].to_numpy(dtype=float))[:, 1]
     ll_phase_all = float(log_loss(y_test, p_phase_all, labels=[0, 1]))
 
-    def ablation_row(ab_id: str, label: str, n_feat: int, ll: float, brier: float, acc: float) -> dict:
+    test_match_ids = test_overs["match_id"].to_numpy(dtype=int)
+    always_pace_acc = float((y_test == 0).mean())
+
+    def ablation_row(ab_id: str, label: str, n_feat: int, p_cand: np.ndarray, ll: float, brier: float, acc: float) -> dict:
         delta = ll_phase - ll
         rel_pct = (delta / ll_phase) * 100.0 if ll_phase > 0 else 0.0
+        if ab_id == "phase_only":
+            ci_lo, ci_hi, ci_excl = 0.0, 0.0, False
+        else:
+            ci_lo, ci_hi, ci_excl = bootstrap_ll_improvement_ci(test_match_ids, y_test, p_phase, p_cand)
         return {
             "id": ab_id,
             "label": label,
@@ -562,31 +610,41 @@ def main() -> None:
             "testAccuracy": round(acc, 4),
             "deltaVsPhaseOnly": round(delta, 5),
             "relativeLiftPct": round(rel_pct, 3),
-            "helpsOnHoldout": bool(ll < ll_phase),
+            "ci95Low": ci_lo,
+            "ci95High": ci_hi,
+            "ciExcludesZero": ci_excl,
         }
 
     ablation = [
-        ablation_row("phase_only", "Phase only", len(phase_cols), ll_phase, brier_phase, acc_phase),
-        ablation_row("plus_venue", "Phase + venue tendency", len(phase_cols + VENUE_FEATURES), ll_phase_venue, brier_pv, acc_pv),
-        ablation_row("plus_form", "Phase + recent form", len(phase_cols + FORM_FEATURES), ll_phase_form, brier_pf, acc_pf),
-        ablation_row("plus_both", "Phase + venue + form", len(phase_cols + VENUE_FEATURES + FORM_FEATURES), ll_phase_both, brier_pb, acc_pb),
-        ablation_row("core_state_matchup", "Phase + state + matchup", len(CORE_FEATURES), ll_core, brier_core, acc_core),
-        ablation_row("full_model", "Full model (state + matchup + venue + form)", len(ALL_FEATURES), ll_full, brier_full, acc_full),
+        ablation_row("phase_only", "Phase only", len(phase_cols), p_phase, ll_phase, brier_phase, acc_phase),
+        ablation_row("plus_venue", "Phase + venue tendency", len(phase_cols + VENUE_FEATURES), p_pv, ll_phase_venue, brier_pv, acc_pv),
+        ablation_row("plus_form", "Phase + recent form", len(phase_cols + FORM_FEATURES), p_pf, ll_phase_form, brier_pf, acc_pf),
+        ablation_row("plus_both", "Phase + venue + form", len(phase_cols + VENUE_FEATURES + FORM_FEATURES), p_pb, ll_phase_both, brier_pb, acc_pb),
+        ablation_row("core_state_matchup", "Phase + state + matchup", len(CORE_FEATURES), p_core, ll_core, brier_core, acc_core),
+        ablation_row("full_model", "Full model (state + matchup + venue + form)", len(ALL_FEATURES), p_full, ll_full, brier_full, acc_full),
     ]
 
-    calibration = build_calibration_table(y_test, p_full, n_bins=5)
+    # Compare plus_both vs full_model on held-out log-loss
+    better_model_id = "plus_both" if ll_phase_both < ll_full else "full_model"
+    pb_vs_full_ci = bootstrap_ll_improvement_ci(test_match_ids, y_test, p_full, p_pb)
+
+    calibration, omitted_cal_bins = build_calibration_table(y_test, p_full, n_bins=5)
     rel_lift_full = ((ll_phase - ll_full) / ll_phase) * 100.0 if ll_phase > 0 else 0.0
 
     features_dict = {
         name: round(float(coef), 6)
         for name, coef in zip(ALL_FEATURES, clf_full.coef_[0])
     }
+    feature_means_dict = {
+        name: round(float(train_overs[name].mean()), 6)
+        for name in ALL_FEATURES
+    }
 
     train_overs_count = int(len(train_overs))
     train_balls_count = int(model_a_metrics["trainBalls"])
 
     coefficients_export = {
-        "schemaVersion": 2,
+        "schemaVersion": 3,
         "weightsSource": f"fitted on {train_overs_count:,} overs ({train_balls_count:,} balls)",
         "fitted": True,
         "fittedOnBalls": train_balls_count,
@@ -595,13 +653,22 @@ def main() -> None:
         "uiConfig": {
             "alternativeMinShare": ALTERNATIVE_MIN_SHARE,
             "dominantShareThreshold": DOMINANT_SHARE_THRESHOLD,
+            "minPositiveContribution": MIN_POSITIVE_CONTRIBUTION,
+            "minTotalPositiveContribution": MIN_TOTAL_POSITIVE_CONTRIBUTION,
             "recentFormMatches": RECENT_FORM_N_MATCHES,
         },
         "modelB": {
-            "description": "Logistic regression predicting P(spin) vs P(pace) at over start, fitted on 2024-2025 IPL-DATASET overs.",
+            "description": "Logistic regression predicting P(spin) vs P(pace) at over start (not individual bowler), fitted on 2024-2025 IPL-DATASET overs.",
+            "activeModelId": "full_model",
+            "modelSelectionNote": (
+                "plus_both achieved slightly lower held-out log-loss than full_model, "
+                "but the difference is tiny and full_model retains state/matchup/quota coefficients needed for per-factor attribution."
+                if better_model_id == "plus_both"
+                else "full_model achieved the lowest held-out log-loss."
+            ),
             "intercept": round(float(clf_full.intercept_[0]), 6),
-            "temperature": 1.0,
             "features": features_dict,
+            "featureMeans": feature_means_dict,
             "reasonFeatureGroups": {
                 "phase": ["phase_middle", "phase_death"],
                 "matchup": ["striker_lhb"],
@@ -647,13 +714,19 @@ def main() -> None:
             "testBalls": int(model_a_metrics["testBalls"]),
             "allSeasonsPhaseBaselineTrainDecisions": int(len(train_all)),
             "testSpinRate": round(float(y_test.mean()), 4),
+            "alwaysPaceAccuracy": round(always_pace_acc, 4),
             "testLogLoss": round(ll_full, 5),
             "baselineLogLoss": round(ll_phase, 5),
             "relativeImprovementPct": round(rel_lift_full, 3),
             "allSeasonsPhaseBaselineLogLoss": round(ll_phase_all, 5),
             "testBrierScore": round(brier_full, 5),
             "testAccuracy": round(acc_full, 4),
+            "betterHeldOutModel": better_model_id,
+            "plusBothVsFullCi95": [pb_vs_full_ci[0], pb_vs_full_ci[1]],
+            "plusBothVsFullCiExcludesZero": pb_vs_full_ci[2],
             "ablation": ablation,
+            "calibrationMinBinCount": MIN_CALIBRATION_BIN_COUNT,
+            "calibrationOmittedSmallBins": omitted_cal_bins,
             "calibration": calibration,
         },
     }
@@ -665,9 +738,14 @@ def main() -> None:
 
     print("\n=== MODEL B HOLD-OUT ABLATION (2026 TEST SET) ===")
     for row in ablation:
-        print(f"  {row['id']:20s}: LL={row['testLogLoss']:.5f} (delta={row['deltaVsPhaseOnly']:+.5f}, lift={row['relativeLiftPct']:+.3f}%, helps={row['helpsOnHoldout']})")
-    print(f"\nFull model Brier={brier_full:.5f}, Acc={acc_full:.4f}, Rel lift vs phase-only={rel_lift_full:+.3f}%")
-    print("Calibration table:")
+        print(
+            f"  {row['id']:20s}: LL={row['testLogLoss']:.5f} "
+            f"(delta={row['deltaVsPhaseOnly']:+.5f}, 95% CI=[{row['ci95Low']:+.5f}, {row['ci95High']:+.5f}], "
+            f"CI_excl_0={row['ciExcludesZero']}, acc={row['testAccuracy']:.4f})"
+        )
+    print(f"\nAlways-pace accuracy baseline={always_pace_acc:.4f}, Full model Acc={acc_full:.4f}, Brier={brier_full:.5f}")
+    print(f"Better held-out log-loss model: {better_model_id} (plus_both vs full_model CI={pb_vs_full_ci})")
+    print(f"Calibration table (bins >= {MIN_CALIBRATION_BIN_COUNT} samples; omitted {omitted_cal_bins} small bin(s)):")
     for row in calibration:
         flag = " [>5pp]" if row["flagOver5pp"] else ""
         print(f"  {row['binLabel']:8s} n={row['count']:4d} pred={row['meanPred']:.3f} actual={row['actualRate']:.3f} diff={row['diffPctPts']:+.2f}pp{flag}")

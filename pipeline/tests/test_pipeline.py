@@ -45,6 +45,8 @@ def test_exported_coefficients_and_metrics_are_valid_and_small():
     assert coeff["fittedOnDecisions"] > 0
     assert "overs" in coeff["weightsSource"] and "balls" in coeff["weightsSource"]
     assert "uiConfig" in coeff and coeff["uiConfig"]["alternativeMinShare"] > 0
+    assert "featureMeans" in coeff["modelB"]
+    assert set(coeff["modelB"]["featureMeans"].keys()) == set(coeff["modelB"]["features"].keys())
     assert coeff["modelA"]["outcomes"] == OUTCOME_CLASSES
     for cell_probs in coeff["modelA"]["cells"].values():
         assert abs(sum(cell_probs.values()) - 1.0) < 1e-4
@@ -52,11 +54,15 @@ def test_exported_coefficients_and_metrics_are_valid_and_small():
     metrics = json.loads(metrics_path.read_text(encoding="utf-8"))
     assert metrics["modelB"]["trainDecisions"] > 0
     assert metrics["modelB"]["testDecisions"] > 0
+    assert "alwaysPaceAccuracy" in metrics["modelB"]
     assert len(metrics["modelB"]["calibration"]) >= 3
     for row in metrics["modelB"]["calibration"]:
+        assert row["count"] >= 30
         assert "diffPctPts" in row and "flagOver5pp" in row
         assert row["flagOver5pp"] == (abs(row["meanPred"] - row["actualRate"]) > 0.05)
 
     ablation_ids = [r["id"] for r in metrics["modelB"]["ablation"]]
     for req_id in ("phase_only", "plus_venue", "plus_form", "plus_both"):
         assert req_id in ablation_ids
+    for row in metrics["modelB"]["ablation"]:
+        assert "ci95Low" in row and "ci95High" in row and "ciExcludesZero" in row
