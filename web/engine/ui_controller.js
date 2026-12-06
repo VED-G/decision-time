@@ -201,3 +201,36 @@ export function getHonestMetricSummary(metrics) {
     headline: `Held-out log-loss improved by ${relPct.toFixed(2)}% over the phase-only baseline.`,
   };
 }
+
+export function getDemoCardStrings(language = "en") {
+  const isHi = language === "hinglish";
+  return {
+    language: isHi ? "hinglish" : "en",
+    decisionCounter: (idx, total) => (isHi ? `Faisla ${idx} / ${total}` : `Decision ${idx} of ${total}`),
+    openingSpellBody: isHi
+      ? "Opening spell — abhi bowling change ki koi choice samjhane ko nahi hai."
+      : "Opening spell — no bowling-change choice to explain yet.",
+    openingSpellHeadline: (over, bowler, style) =>
+      isHi ? `Over ${over} ki shuruat: ${bowler} opening (${style})` : `Start of over ${over}: ${bowler} opens (${style})`,
+    decisionHeadline: (isAtStart, over, captain, bowler, style) =>
+      isHi
+        ? `${isAtStart ? `Over ${over} ki shuruat` : `Over ${over}`}: ${captain} ne ${bowler} (${style}) ko lagaya`
+        : `${isAtStart ? `Start of over ${over}` : `Over ${over}`}: ${captain} brings on ${bowler} (${style})`,
+    whyTitle: isHi ? "Model mein is factor ka asar" : "How much this factor mattered in the model",
+    notIntentionNote: isHi
+      ? "Yeh captain ke dimaag ki percentage nahi hai."
+      : "This is not the chance the captain thought this.",
+    altHeading: isHi ? "Doosra mumkin factor" : "Other possible factor",
+    mostlySingleNote: isHi ? "Zyadatar yahi ek factor" : "Mostly this one factor",
+    typicalChoiceLabel: isHi ? "Yahan ek aam choice" : "A typical choice here",
+    typicalChoiceSub: isHi
+      ? "Kisi ek factor ne average se zyada asar nahi dikhaya"
+      : "No factor strongly favoured this type over average",
+    breakItHint: isHi
+      ? "Validator check karne ke liye nakli stat aur man-ghadant wajah daalta hai."
+      : "Injects a fake stat & invented cause to test the validator.",
+    breakItPoisonLabel: isHi ? "Nakli LLM jawaab (simulated):" : "Simulated rogue LLM output:",
+    breakItVerdictLabel: isHi ? "Validator faisla:" : "Validator verdict:",
+    breakItSafeLabel: isHi ? "Iski jagah dikhaya gaya safe template:" : "Safe template shown instead:",
+  };
+}

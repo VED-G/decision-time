@@ -84,25 +84,34 @@ function sigmoid(z) {
   return 1 / (1 + Math.exp(-z));
 }
 
-export function evaluateDomainRules(state) {
+export function evaluateDomainRules(state, language = "en") {
   const rules = [];
   const dew = state.conditions?.dew;
   const wind = state.conditions?.wind;
   const pitch = state.conditions?.pitch;
   const chosenType = state.bowlerType === "spin" ? "spin" : "pace";
+  const isHi = language === "hinglish";
 
   if (pitch === "dry" || pitch === "slow") {
     rules.push({
       id: "pitch",
-      label: "Pitch condition (assumption, not fitted)",
-      text: "A dry, slowing pitch is assumed to help spin grip and turn.",
+      label: isHi
+        ? "Pitch ki haalat (assumption, not fitted)"
+        : "Pitch condition (assumption, not fitted)",
+      text: isHi
+        ? "Maana jata hai ki sukhi aur dheemi pitch par spin ko grip aur turn milta hai."
+        : "A dry, slowing pitch is assumed to help spin grip and turn.",
       sourceTag: "assumption, not fitted",
     });
   } else if (pitch === "fresh" || pitch === "bouncy") {
     rules.push({
       id: "pitch",
-      label: "Pitch condition (assumption, not fitted)",
-      text: "A fresh, even-bouncing pitch is assumed to favour pace.",
+      label: isHi
+        ? "Pitch ki haalat (assumption, not fitted)"
+        : "Pitch condition (assumption, not fitted)",
+      text: isHi
+        ? "Maana jata hai ki taza aur barabar bounce wali pitch pace ke kaam aati hai."
+        : "A fresh, even-bouncing pitch is assumed to favour pace.",
       sourceTag: "assumption, not fitted",
     });
   }
@@ -110,15 +119,23 @@ export function evaluateDomainRules(state) {
   if (dew === "heavy" && chosenType === "pace") {
     rules.push({
       id: "dew",
-      label: "Heavy dew (assumption, not fitted)",
-      text: "Heavy dew makes spin harder to grip, which favours pace.",
+      label: isHi
+        ? "Bhari dew (assumption, not fitted)"
+        : "Heavy dew (assumption, not fitted)",
+      text: isHi
+        ? "Bhari dew se spin ball grip karne mein mushkil hoti hai, jo pace ke haq mein jaati hai."
+        : "Heavy dew makes spin harder to grip, which favours pace.",
       sourceTag: "assumption, not fitted",
     });
   } else if (dew === "heavy" && chosenType === "spin") {
     rules.push({
       id: "dew",
-      label: "Heavy dew note (assumption, not fitted)",
-      text: "Heavy dew usually makes spin harder to grip, so turning to spin goes against the dew assumption.",
+      label: isHi
+        ? "Bhari dew note (assumption, not fitted)"
+        : "Heavy dew note (assumption, not fitted)",
+      text: isHi
+        ? "Bhari dew se spin grip mushkil hoti hai, toh spin laana dew ke hisaab se ulta decision hai."
+        : "Heavy dew usually makes spin harder to grip, so turning to spin goes against the dew assumption.",
       sourceTag: "assumption, not fitted",
     });
   }
@@ -126,8 +143,12 @@ export function evaluateDomainRules(state) {
   if (wind === "breezy" && chosenType === "pace") {
     rules.push({
       id: "wind",
-      label: "Breezy wind (assumption, not fitted)",
-      text: "Breezy conditions can offer extra drift or crosswind movement for pace.",
+      label: isHi
+        ? "Tez hawa (assumption, not fitted)"
+        : "Breezy wind (assumption, not fitted)",
+      text: isHi
+        ? "Tez hawa mein pace bowler ko extra drift ya crosswind swing mil sakta hai."
+        : "Breezy conditions can offer extra drift or crosswind movement for pace.",
       sourceTag: "assumption, not fitted",
     });
   }
@@ -226,7 +247,7 @@ export function scoreReasons(state, activeWeights, fallbackWeights = null, optio
 
   const fitted = Boolean(weights.fitted) && Number(weights.fittedOnBalls) > 0;
   const weightsSource = formatWeightsSource(weights);
-  const domainRules = evaluateDomainRules(state);
+  const domainRules = evaluateDomainRules(state, language);
 
   if (positiveReasons.length === 0 || sumPositive <= minTotal) {
     return {

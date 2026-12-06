@@ -3,13 +3,14 @@ import { isValidWeights, scoreReasons } from "./engine/reasons.js";
 import { buildFacts } from "./engine/facts.js";
 import { validateExplanation } from "./engine/validator.js";
 import { renderFieldShuffleText, renderTemplate } from "./engine/templates.js";
-import { evaluateOverDecision } from "./engine/sim.js";
+import { evaluateOverDecision, renderOutcomeCardView } from "./engine/sim.js";
 import { getReasonLabel } from "./engine/config.js";
 import {
   VIEW_MODES,
   buildLandingPreview,
   createInitialViewState,
   findActiveDecision,
+  getDemoCardStrings,
   getDisplaySnapshot,
   getHonestMetricSummary,
   resolveRouteFromHash,
@@ -239,7 +240,7 @@ function bindEvents() {
       for (const b of document.querySelectorAll(".level-btn")) {
         b.classList.toggle("active", b.dataset.level === state.level);
       }
-      refreshCurrentDecisionText();
+      renderCurrentBall();
     });
   }
 
@@ -248,7 +249,8 @@ function bindEvents() {
       state.language = btn.dataset.lang;
       el("langEnBtn").classList.toggle("active", state.language === "en");
       el("langHiBtn").classList.toggle("active", state.language === "hinglish");
-      refreshCurrentDecisionText();
+      el("breakItResult").classList.add("hidden");
+      renderCurrentBall();
     });
   }
 
@@ -401,6 +403,10 @@ function renderCurrentBall() {
 }
 
 async function renderDecision(decision, isAtStart = false) {
+  const ui = getDemoCardStrings(state.language);
+  const hintEl = el("breakItHint");
+  if (hintEl) hintEl.textContent = ui.breakItHint;
+
   if (decision.decisionType === "opening_spell") {
     state.currentDecision = decision;
     state.currentFacts = null;
@@ -408,12 +414,16 @@ async function renderDecision(decision, isAtStart = false) {
     el("decisionTypeBadge").textContent = "Opening spell";
     el("decisionTypeBadge").className = "badge badge-weights";
     el("weightsBadge").textContent = "No model call";
-    el("decisionHeadline").textContent = `Start of over ${decision.over}: ${decision.bowler} opens (${decision.bowlerStyleLabel})`;
+    el("decisionHeadline").textContent = ui.openingSpellHeadline(
+      decision.over,
+      decision.bowler,
+      decision.bowlerStyleLabel
+    );
     el("whySection").classList.add("hidden");
     el("domainRulesBox").classList.add("hidden");
     el("breakItBtn").disabled = true;
     el("breakItResult").classList.add("hidden");
-    setExplanationOutput("Opening spell — no bowling-change choice to explain yet.", "none (opening spell)");
+    setExplanationOutput(ui.openingSpellBody, "none (opening spell)");
     return;
   }
 
@@ -444,7 +454,7 @@ async function renderDecision(decision, isAtStart = false) {
 
   if (state.mode === VIEW_MODES.KEY_MOMENTS && decision.keyMomentIndex) {
     el("decisionCounterBadge").classList.remove("hidden");
-    el("decisionCounterBadge").textContent = `Decision ${decision.keyMomentIndex} of ${decision.keyMomentTotal}`;
+    el("decisionCounterBadge").textContent = ui.decisionCounter(decision.keyMomentIndex, decision.keyMomentTotal);
   } else {
     el("decisionCounterBadge").classList.add("hidden");
   }
@@ -452,36 +462,28 @@ async function renderDecision(decision, isAtStart = false) {
   el("decisionTypeBadge").textContent = "Inference";
   el("decisionTypeBadge").className = "badge badge-inference";
   el("weightsBadge").textContent = `Weights: ${reasonResult.weightsSource}`;
-  const prefix = isAtStart ? `Start of over ${decision.over}` : `Over ${decision.over}`;
-  el("decisionHeadline").textContent = `${prefix}: ${state.timeline.matchMeta.captain} brings on ${decision.bowler} (${decision.bowlerStyleLabel})`;
+  el("decisionHeadline").textContent = ui.decisionHeadline(
+    isAtStart,
+    decision.over,
+    state.timeline.matchMeta.captain,
+    decision.bowler,
+    decision.bowlerStyleLabel
+  );
 
   const labelCtx = { setBatterTrigger: facts.setBatterTrigger };
-  const isHi = state.language === "hinglish";
   const whyTitleEl = document.querySelector("#whySection .why-title");
   const notIntentionEl = document.querySelector("#whySection .not-intention-note");
   const altHeadingEl = document.querySelector("#alternativesBlock .alt-heading");
-  if (whyTitleEl) {
-    whyTitleEl.textContent = isHi
-      ? "Model mein is factor ka asar"
-      : "How much this factor mattered in the model";
-  }
-  if (notIntentionEl) {
-    notIntentionEl.textContent = isHi
-      ? "Yeh captain ke dimaag ki percentage nahi hai."
-      : "This is not the chance the captain thought this.";
-  }
-  if (altHeadingEl) {
-    altHeadingEl.textContent = isHi ? "Doosra mumkin factor" : "Other possible factor";
-  }
+  if (whyTitleEl) whyTitleEl.textContent = ui.whyTitle;
+  if (notIntentionEl) notIntentionEl.textContent = ui.notIntentionNote;
+  if (altHeadingEl) altHeadingEl.textContent = ui.altHeading;
 
   if (reasonResult.typicalChoiceOnly) {
     el("whySection").classList.remove("hidden");
-    el("topReasonLabel").textContent = isHi ? "Yahan ek aam choice" : "A typical choice here";
+    el("topReasonLabel").textContent = ui.typicalChoiceLabel;
     el("confidenceBarFill").style.width = "0%";
     el("confidenceBarTrack").setAttribute("aria-valuenow", "0");
-    el("topReasonPct").textContent = isHi
-      ? "Kisi ek factor ne average se zyada asar nahi dikhaya"
-      : "No factor strongly favoured this type over average";
+    el("topReasonPct").textContent = ui.typicalChoiceSub;
     el("mostlySingleNote").classList.add("hidden");
     el("alternativesBlock").classList.add("hidden");
   } else {
@@ -498,7 +500,7 @@ async function renderDecision(decision, isAtStart = false) {
     el("topReasonPct").textContent = `${pct}%`;
 
     if (reasonResult.mostlySingleFactor) {
-      el("mostlySingleNote").textContent = isHi ? "Zyadatar yahi ek factor" : "Mostly this one factor";
+      el("mostlySingleNote").textContent = ui.mostlySingleNote;
       el("mostlySingleNote").classList.remove("hidden");
       el("alternativesBlock").classList.add("hidden");
     } else {
@@ -613,6 +615,7 @@ function refreshCurrentDecisionText() {
 function handleTryToBreakIt() {
   if (!state.currentFacts) return;
   const facts = state.currentFacts;
+  const ui = getDemoCardStrings(state.language);
   const poisoned = {
     text: `${facts.captain} probably picked ${facts.bowler} to manage pressure with economy 99 and Virat Kohli at 88%.`,
     reasons_used: [facts.topReasonId],
@@ -623,24 +626,25 @@ function handleTryToBreakIt() {
   const box = el("breakItResult");
   box.classList.remove("hidden");
   box.innerHTML = `
-    <div><strong>Simulated rogue LLM output:</strong> "${poisoned.text}"</div>
-    <div style="margin-top:0.3rem;"><strong>Validator verdict:</strong> ${verdict.ok ? "Accepted" : `REJECTED (${verdict.reason})`}</div>
-    <div style="margin-top:0.3rem;"><strong>Safe template shown instead:</strong> "${safeTemplate}"</div>
+    <div><strong>${ui.breakItPoisonLabel}</strong> "${poisoned.text}"</div>
+    <div style="margin-top:0.3rem;"><strong>${ui.breakItVerdictLabel}</strong> ${verdict.ok ? "Accepted" : `REJECTED (${verdict.reason})`}</div>
+    <div style="margin-top:0.3rem;"><strong>${ui.breakItSafeLabel}</strong> "${safeTemplate}"</div>
   `;
 }
 
 function renderOverOutcome(summary) {
   const card = el("overOutcomeCard");
   card.classList.remove("hidden");
-  el("outcomeHeadline").textContent = `End of Over ${summary.over}: ${summary.bowler} conceded ${summary.actualRuns} run${summary.actualRuns === 1 ? "" : "s"}, ${summary.actualWickets} wicket${summary.actualWickets === 1 ? "" : "s"}`;
 
   const simResult = evaluateOverDecision(summary, state.activeWeights, 2026 + summary.over);
-  el("outcomeBody").textContent = simResult.summaryText;
-  el("outcomeRanges").innerHTML = `
-    <div class="range-tile"><strong>Actual over</strong><br/>${summary.actualRuns} runs, ${summary.actualWickets} wkt</div>
-    <div class="range-tile"><strong>Alt (${simResult.altBowlerType}) p10–p90</strong><br/>${simResult.altRunsP10}–${simResult.altRunsP90} runs (min ${simResult.altRunsMin}, max ${simResult.altRunsMax})</div>
-    <div class="range-tile"><strong>Percentile</strong><br/>${simResult.actualRunsPercentile}th of ${simResult.runs} simulated overs</div>
-  `;
+  const view = renderOutcomeCardView(summary, simResult, state.level, state.language);
+  el("outcomeBadge").textContent = view.badge;
+  el("outcomeSampleBadge").textContent = view.smallSampleNote;
+  el("outcomeHeadline").textContent = view.headline;
+  el("outcomeBody").textContent = view.body;
+  el("outcomeRanges").innerHTML = view.tiles
+    .map((t) => `<div class="range-tile"><strong>${t.label}</strong><br/>${t.value}</div>`)
+    .join("");
 }
 
 function renderHowScreen() {

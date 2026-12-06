@@ -167,8 +167,8 @@
       <!-- Post-Over Tier 3 Range Card -->
       <section id="overOutcomeCard" class="card outcome-card hidden" aria-live="polite" aria-label="Over outcome check">
         <div class="card-top-badges">
-          <span class="badge badge-outcome">Did it work?</span>
-          <span class="badge badge-muted">One over is a small sample</span>
+          <span id="outcomeBadge" class="badge badge-outcome">Did it work?</span>
+          <span id="outcomeSampleBadge" class="badge badge-muted">One over is a small sample</span>
         </div>
         <h3 id="outcomeHeadline" class="outcome-headline">Over summary</h3>
         <p id="outcomeBody" class="outcome-body"></p>
@@ -181,7 +181,7 @@
           <button id="breakItBtn" type="button" class="btn btn-warn" disabled>
             Try to break it
           </button>
-          <span class="adv-hint">Injects a fake stat &amp; invented cause to test the validator.</span>
+          <span id="breakItHint" class="adv-hint">Injects a fake stat &amp; invented cause to test the validator.</span>
         </div>
         <div id="breakItResult" class="break-result hidden" role="status"></div>
       </section>
