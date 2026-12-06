@@ -79,8 +79,8 @@ function enTemplate(facts, level) {
   if (level === "regular") {
     const altNote = altPlain ? ` The ${altPlain} likely matters too.` : "";
     const setBatterLine = isFast
-      ? `${striker} is scoring quickly (${strikerRuns} off ${strikerBalls} balls) with ${runsRequired} needed in ${ballsRemaining} balls, so ${bowler} likely comes on to challenge him.${altNote}`
-      : `${striker} is settled on ${strikerRuns} off ${strikerBalls} balls with ${runsRequired} needed in ${ballsRemaining} balls, so ${bowler} likely comes on to challenge him.${altNote}`;
+      ? `${striker} is scoring quickly (${strikerRuns} off ${strikerBalls} balls) with ${runsRequired} needed in ${ballsRemaining} balls, so ${bowler} likely comes on to challenge the batter.${altNote}`
+      : `${striker} is settled on ${strikerRuns} off ${strikerBalls} balls with ${runsRequired} needed in ${ballsRemaining} balls, so ${bowler} likely comes on to challenge the batter.${altNote}`;
     const lines = {
       matchup: `${captain} probably turns to ${bowler} (${bowlerStyleLabel}) because ${striker} is a ${strikerHand} batter.${altNote}`,
       phase: `In ${plainStageEn(phase)} at over ${over}, ${captain} likely favours ${bowlerType} with ${bowler} (${bowlerStyleLabel}).${altNote}`,

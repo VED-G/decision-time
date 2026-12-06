@@ -1,11 +1,13 @@
 {
-  "generatedAt": "2026-12-06T09:37:43.969Z",
+  "generatedAt": "2026-12-06T11:38:39.642Z",
   "llmMode": "paraphrase",
   "totalGenerated": 29,
+  "totalSlots": 66,
   "counts": {
-    "groq": 29,
+    "removedInvalid": 4,
+    "groq": 4,
     "gemini": 0,
-    "skippedTemplate": 37,
+    "skippedTemplate": 0,
     "rejected": 0
   },
   "entries": {
@@ -27,28 +29,8 @@
       "llmMode": "paraphrase",
       "validated": true
     },
-    "bowl-over-5::regular::en": {
-      "text": "Ishaan Bedi is scoring quickly, so Pranav Kulkarni likely comes on to challenge him. His recent 5-match form probably matters too.",
-      "reasonsUsed": [
-        "set_batter",
-        "form"
-      ],
-      "provider": "groq",
-      "llmMode": "paraphrase",
-      "validated": true
-    },
     "bowl-over-5::regular::hinglish": {
       "text": "Ishaan Bedi 11 balls mein 23 bana rahe hain aur 96 balls mein 139 chahiye. Isliye lagta hai Pranav Kulkarni shayad wicket lene aaye. Pichle 5 matches ki form bhi iska karan ho sakti hai.",
-      "reasonsUsed": [
-        "set_batter",
-        "form"
-      ],
-      "provider": "groq",
-      "llmMode": "paraphrase",
-      "validated": true
-    },
-    "bowl-over-5::nerd::en": {
-      "text": "Ishaan Bedi's quick 23 off 11 and the 8.7 RRR likely drive Pranav Kulkarni's entry, which holds a 32% share. His rolling 5-match form also contributes, accounting for 30% of the decision.",
       "reasonsUsed": [
         "set_batter",
         "form"
@@ -78,15 +60,6 @@
     },
     "bowl-over-6::newbie::hinglish": {
       "text": "Pehle 6 overs mein lagta hai Kabir Verma ne Vikram Rathore ki pace bowling chuni hai.",
-      "reasonsUsed": [
-        "phase"
-      ],
-      "provider": "groq",
-      "llmMode": "paraphrase",
-      "validated": true
-    },
-    "bowl-over-6::regular::en": {
-      "text": "In the first 6 overs, Kabir Verma likely picks Vikram Rathore. He probably wants that right-arm medium-fast pace early on.",
       "reasonsUsed": [
         "phase"
       ],
@@ -266,8 +239,37 @@
       "llmMode": "paraphrase",
       "validated": true
     },
+    "bowl-over-5::regular::en": {
+      "text": "Ishaan Bedi is scoring quickly, so Pranav Kulkarni likely comes on to challenge the batter. The recent 5-match form probably matters too.",
+      "reasonsUsed": [
+        "set_batter",
+        "form"
+      ],
+      "provider": "groq",
+      "llmMode": "paraphrase",
+      "validated": true
+    },
+    "bowl-over-5::nerd::en": {
+      "text": "Ishaan Bedi's quick 23 off 11 and the 8.7 RRR likely drive Pranav Kulkarni's entry, holding a 32% share. Rolling 5-match form probably adds a secondary 30% factor.",
+      "reasonsUsed": [
+        "set_batter",
+        "form"
+      ],
+      "provider": "groq",
+      "llmMode": "paraphrase",
+      "validated": true
+    },
+    "bowl-over-6::regular::en": {
+      "text": "In the first 6 overs, Kabir Verma likely picks Vikram Rathore. The right-arm medium-fast bowler fits the early game. This choice probably suits the powerplay stage well.",
+      "reasonsUsed": [
+        "phase"
+      ],
+      "provider": "groq",
+      "llmMode": "paraphrase",
+      "validated": true
+    },
     "bowl-over-20::regular::en": {
-      "text": "With just five overs left, Kabir Verma probably picks Vikram Rathore. He likely wants that extra pace to finish the game off.",
+      "text": "With the final five overs starting, Kabir Verma probably picks Vikram Rathore. The right-arm medium-fast bowler fits the late-game pace needs perfectly.",
       "reasonsUsed": [
         "phase"
       ],

@@ -34,9 +34,11 @@ if (fs.existsSync(envPath)) {
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 async function main() {
+  const regenInvalid = process.argv.includes("--regen-invalid");
   const match = JSON.parse(fs.readFileSync(path.join(ROOT, "web/data/demo_match.json"), "utf8"));
   const fitted = JSON.parse(fs.readFileSync(path.join(ROOT, "web/data/coefficients.json"), "utf8"));
   const fallback = JSON.parse(fs.readFileSync(path.join(ROOT, "web/data/fallback_weights.json"), "utf8"));
+  const outPath = path.join(ROOT, "web/data/pregenerated.json");
 
   const timeline = buildMatchTimeline(match);
   const handler = createExplainHandler({
@@ -45,74 +47,112 @@ async function main() {
     timeoutMs: 8000,
   });
 
-  const entries = {};
-  const counts = { groq: 0, gemini: 0, skippedTemplate: 0, rejected: 0 };
-
+  // Lookup map for all 66 (keyMoment x level x language) slots
+  const factsByKey = new Map();
   for (const d of timeline.keyMoments) {
     for (const level of ["newbie", "regular", "nerd"]) {
       for (const language of ["en", "hinglish"]) {
         const res = scoreReasons(d, fitted, fallback, { level, language });
         const facts = buildFacts(d, res, timeline.matchMeta);
-        const key = `${facts.decisionId}::${level}::${language}`;
-
-        const out = { statusCode: 200, body: null };
-        const mockRes = {
-          status(c) {
-            out.statusCode = c;
-            return this;
-          },
-          json(obj) {
-            out.body = obj;
-            return this;
-          },
-        };
-        const mockReq = {
-          method: "POST",
-          headers: { "x-forwarded-for": "127.0.0.1" },
-          body: { facts, level, language, llmMode: "paraphrase" },
-        };
-
-        await handler(mockReq, mockRes);
-        const body = out.body || {};
-
-        if (body.source === "groq" || body.source === "gemini") {
-          const v = validateExplanation(
-            { text: body.text, reasons_used: body.reasonsUsed },
-            facts,
-            { level, requireReasonsUsed: true }
-          );
-          if (v.ok) {
-            entries[key] = {
-              text: v.text,
-              reasonsUsed: v.reasonsUsed,
-              provider: body.source,
-              llmMode: "paraphrase",
-              validated: true,
-            };
-            counts[body.source] += 1;
-          } else {
-            counts.rejected += 1;
-          }
-        } else {
-          counts.skippedTemplate += 1;
-        }
-
-        await sleep(300);
+        factsByKey.set(`${facts.decisionId}::${level}::${language}`, { facts, level, language });
       }
     }
+  }
+
+  let entries = {};
+  let removedKeys = [];
+  if (regenInvalid && fs.existsSync(outPath)) {
+    const existing = JSON.parse(fs.readFileSync(outPath, "utf8"));
+    for (const [key, entry] of Object.entries(existing.entries || {})) {
+      const slot = factsByKey.get(key);
+      if (!slot) {
+        removedKeys.push(key);
+        continue;
+      }
+      const v = validateExplanation(
+        { text: entry.text, reasons_used: entry.reasonsUsed },
+        slot.facts,
+        { level: slot.level, requireReasonsUsed: true }
+      );
+      if (v.ok) {
+        entries[key] = entry;
+      } else {
+        removedKeys.push(key);
+      }
+    }
+    console.log(`Removed ${removedKeys.length} invalid/gendered entries:`, removedKeys);
+  }
+
+  const targetKeys = regenInvalid ? removedKeys : Array.from(factsByKey.keys());
+  const counts = { groq: 0, gemini: 0, skippedTemplate: 0, rejected: 0 };
+
+  for (const key of targetKeys) {
+    const slot = factsByKey.get(key);
+    if (!slot) continue;
+    const { facts, level, language } = slot;
+
+    const out = { statusCode: 200, body: null };
+    const mockRes = {
+      status(c) {
+        out.statusCode = c;
+        return this;
+      },
+      json(obj) {
+        out.body = obj;
+        return this;
+      },
+    };
+    const mockReq = {
+      method: "POST",
+      headers: { "x-forwarded-for": "127.0.0.1" },
+      body: { facts, level, language, llmMode: "paraphrase" },
+    };
+
+    await handler(mockReq, mockRes);
+    const body = out.body || {};
+
+    if (body.source === "groq" || body.source === "gemini") {
+      const v = validateExplanation(
+        { text: body.text, reasons_used: body.reasonsUsed },
+        facts,
+        { level, requireReasonsUsed: true }
+      );
+      if (v.ok) {
+        entries[key] = {
+          text: v.text,
+          reasonsUsed: v.reasonsUsed,
+          provider: body.source,
+          llmMode: "paraphrase",
+          validated: true,
+        };
+        counts[body.source] += 1;
+      } else {
+        counts.rejected += 1;
+      }
+    } else {
+      counts.skippedTemplate += 1;
+    }
+
+    await sleep(600);
+  }
+
+  const totalCounts = { groq: 0, gemini: 0, totalSlots: factsByKey.size, removedInvalid: removedKeys.length, ...counts };
+  for (const entry of Object.values(entries)) {
+    if (entry.provider === "groq") totalCounts.groq += 1;
+    else if (entry.provider === "gemini") totalCounts.gemini += 1;
   }
 
   const output = {
     generatedAt: new Date().toISOString(),
     llmMode: "paraphrase",
     totalGenerated: Object.keys(entries).length,
-    counts,
+    totalSlots: factsByKey.size,
+    counts: regenInvalid ? { removedInvalid: removedKeys.length, ...counts } : counts,
     entries,
   };
 
-  const outPath = path.join(ROOT, "web/data/pregenerated.json");
   fs.writeFileSync(outPath, JSON.stringify(output, null, 2) + "\n", "utf8");
-  console.log(`Wrote ${outPath}: ${output.totalGenerated} entries`, counts);
+  console.log(`Wrote ${outPath}: ${output.totalGenerated}/${factsByKey.size} entries`, output.counts);
 }
 
 main();

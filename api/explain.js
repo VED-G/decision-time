@@ -36,7 +36,8 @@ function buildPrompts(facts, level, language, llmMode, baselineTemplate) {
       `You are in SAFE PARAPHRASE MODE. Rewrite the given already-validated cricket explanation in a warmer, friendlier tone without changing its meaning or adding any new cause, number, or player name.`,
       `Return ONLY valid JSON: {"text": "...", "reasons_used": ["<reason_id>"]}.`,
       `ALLOWED reasons_used IDs: [${allowedListText}].`,
-      `FORBIDDEN: adding any new cause (like "manage pressure", "rattle the batters", "tie him down", "break the partnership"), new numbers, or new names.`,
+      `FORBIDDEN: adding any new cause (like "manage pressure", "rattle the batters", "tie the batter down", "break the partnership"), new numbers, or new names.`,
+      `Never use gendered pronouns. Refer to people by name or role.`,
       levelGuide,
       langGuide,
     ].join(" ");
@@ -48,8 +49,8 @@ function buildPrompts(facts, level, language, llmMode, baselineTemplate) {
   const systemPrompt = [
     `Return ONLY valid JSON: {"text": "...", "reasons_used": ["<reason_id>"]}.`,
     `ALLOWED reasons_used IDs (ONLY these causes may be mentioned): [${allowedListText}].`,
-    `STRICTLY FORBIDDEN: inventing any other cause (such as "manage pressure", "rattle the batters", "tie him down", "break the partnership", "gut feel"), inventing numbers, inventing player/team names, or mentioning future events.`,
-    `Never claim to know the captain's mind.`,
+    `STRICTLY FORBIDDEN: inventing any other cause (such as "manage pressure", "rattle the batters", "tie the batter down", "break the partnership", "gut feel"), inventing numbers, inventing player/team names, or mentioning future events.`,
+    `Never claim to know the captain's mind. Never use gendered pronouns. Refer to people by name or role.`,
     levelGuide,
     langGuide,
   ].join(" ");

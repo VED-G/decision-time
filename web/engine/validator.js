@@ -4,6 +4,7 @@
  *  - reasons_used subset of facts.allowedReasonIds (when provided or required)
  *  - causal-clause keyword hook check against allowedReasonIds (English & Hinglish)
  *  - banned invented-cause phrase list (including word-order variants)
+ *  - English gendered pronoun ban
  *  - word and sentence caps per fan level
  *  - no technical jargon at newbie/regular
  *  - hedging required for inferences
@@ -15,6 +16,8 @@ import { LEVEL_CAPS, REASON_HOOKS } from "./config.js";
 export { LEVEL_CAPS };
 
 const JARGON_REGEX = /\b(phases?|quotas?|weights?|probabilit(?:y|ies)|models?|matchups?)\b/i;
+
+export const GENDERED_PRONOUN_REGEX = /\b(he|him|his|she|her|hers|himself|herself)\b/i;
 
 const BANNED_CAUSE_PATTERNS = [
   /\bmanage\s+(?:the\s+|his\s+)?pressure\b/i,
@@ -323,6 +326,12 @@ export function validateExplanation(input, facts, options = {}) {
         return { ok: false, reason: "causal_clause_unhooked", text: trimmed, reasonsUsed };
       }
     }
+  }
+
+  // 11. Gender-neutral language check (reject English gendered pronouns)
+  const gm = trimmed.match(GENDERED_PRONOUN_REGEX);
+  if (gm) {
+    return { ok: false, reason: `gendered_pronoun:${gm[0].toLowerCase()}`, text: trimmed, reasonsUsed };
   }
 
   return { ok: true, reason: null, text: trimmed, reasonsUsed };
